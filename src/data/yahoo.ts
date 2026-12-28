@@ -5,10 +5,14 @@ import type { Candle, DataSource, FetchCandlesOptions, FetchLike, SubscribeOptio
 
 /**
  * Yahoo Finance Bursa Malaysia (.KL) — unofficial, delayed, no key.
- * Yahoo sends no CORS headers, so browser requests go through a public CORS
- * proxy fallback chain (direct first, in case that ever changes). Data is
- * delayed/end-of-day quality, not a live feed; the chart polls once a minute.
+ * Yahoo sends no CORS headers, so browser requests go direct first (in case
+ * that ever changes), then our own Cloudflare proxy (worker/yahoo-proxy.js,
+ * Bursa chart/search whitelist), then public CORS proxies as last resort.
+ * Data is delayed/end-of-day quality, not a live feed; chart polls 1/min.
  */
+
+/** Own Cloudflare Pages proxy (tukang-yahoo-proxy); path+query mirror Yahoo. */
+export const YAHOO_PROXY = 'https://tukang-yahoo-proxy.pages.dev';
 
 const INTERVALS: Partial<Record<TimeframeId, string>> = {
   '1m': '1m',
@@ -167,8 +171,10 @@ export class YahooBursaSource implements DataSource {
 
   private routes(url: string): { url: string; unwrap: boolean }[] {
     const enc = encodeURIComponent(url);
+    const parsed = new URL(url);
     return [
       { url, unwrap: false },
+      { url: `${YAHOO_PROXY}${parsed.pathname}${parsed.search}`, unwrap: false },
       { url: `https://api.allorigins.win/get?url=${enc}`, unwrap: true },
       { url: `https://api.allorigins.win/raw?url=${enc}`, unwrap: false },
       { url: `https://api.codetabs.com/v1/proxy?quest=${enc}`, unwrap: false },
@@ -205,7 +211,7 @@ export class YahooBursaSource implements DataSource {
       }
     }
     throw new ProviderError(
-      `Yahoo Bursa could not be reached (${lastError instanceof Error ? lastError.message : 'network error'}). Yahoo blocks direct browser requests, so this source relies on public CORS proxies, which may be down or rate-limited. Try again shortly.`,
+      `Yahoo Bursa could not be reached (${lastError instanceof Error ? lastError.message : 'network error'}). Yahoo blocks direct browser requests, so this source goes through a CORS proxy, which may be down or rate-limited. Try again shortly.`,
       'network',
     );
   }

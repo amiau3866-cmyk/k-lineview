@@ -41,7 +41,27 @@ describe('Yahoo Bursa parsing', () => {
 });
 
 describe('Yahoo Bursa source', () => {
-  it('falls back to the allorigins proxy when direct is CORS-blocked, then remembers the route', async () => {
+  it('falls back to the own Cloudflare proxy when direct is CORS-blocked, then remembers the route', async () => {
+    const urls: string[] = [];
+    const source = new YahooBursaSource({
+      now: () => 1798441200000,
+      fetch: async (url) => {
+        urls.push(url);
+        if (!url.includes('tukang-yahoo-proxy.pages.dev')) throw new TypeError('Failed to fetch');
+        return new Response(JSON.stringify(CHART), { status: 200 });
+      },
+    });
+    const candles = await source.fetchCandles('1155', '1D', { limit: 10 });
+    expect(candles).toHaveLength(2);
+    expect(urls[0]).toContain('query1.finance.yahoo.com/v8/finance/chart/1155.KL');
+    expect(urls[1]).toContain('tukang-yahoo-proxy.pages.dev/v8/finance/chart/1155.KL');
+    urls.length = 0;
+    await source.fetchCandles('1155.KL', '1D', { limit: 10 });
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain('tukang-yahoo-proxy.pages.dev');
+  });
+
+  it('falls through to public proxies when the own proxy is down', async () => {
     const urls: string[] = [];
     const source = new YahooBursaSource({
       now: () => 1798441200000,
@@ -51,14 +71,9 @@ describe('Yahoo Bursa source', () => {
         return new Response(JSON.stringify({ contents: JSON.stringify(CHART) }), { status: 200 });
       },
     });
-    const candles = await source.fetchCandles('1155', '1D', { limit: 10 });
-    expect(candles).toHaveLength(2);
-    expect(urls[0]).toContain('query1.finance.yahoo.com/v8/finance/chart/1155.KL');
-    expect(urls[1]).toContain('api.allorigins.win/get');
-    urls.length = 0;
-    await source.fetchCandles('1155.KL', '1D', { limit: 10 });
-    expect(urls).toHaveLength(1);
-    expect(urls[0]).toContain('allorigins');
+    expect(await source.fetchCandles('1155', '1D', { limit: 10 })).toHaveLength(2);
+    expect(urls[1]).toContain('tukang-yahoo-proxy.pages.dev');
+    expect(urls[2]).toContain('api.allorigins.win/get');
   });
 
   it('returns empty instead of asking Yahoo for intraday history it does not serve', async () => {
