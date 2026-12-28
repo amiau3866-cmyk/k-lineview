@@ -1,3 +1,5 @@
+> **k-lineview** is a personal fork of [Kandle](https://github.com/Kernel-Hunter/kandle) by Kernel-Hunter, used under the MIT License. All credit for the original project goes to its author. This fork is for personal use and review; for the official project, documentation and releases, see the original repository.
+
 **English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [العربية](README.ar.md)
 
 <picture>
