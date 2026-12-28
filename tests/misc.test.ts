@@ -34,6 +34,16 @@ describe('searchSymbols', () => {
     expect(searchSymbols(list, 'eth/usdt')[0].symbol).toBe('ETHUSDT');
     expect(searchSymbols(list, 'eth usd')[0].symbol).toBe('ETH-USD');
   });
+
+  it('matches base-only symbols by their displayed pair (Hyperliquid)', () => {
+    const hl = [s('BTC', 'BTC', 'USDC'), s('ETH', 'ETH', 'USDC'), s('xyz:GOLD', 'GOLD', 'USDC')];
+    for (const q of ['BTC', 'BTCUSDC', 'BTC/USDC', 'BTC-USDC', 'btc usdc']) {
+      expect(searchSymbols(hl, q)[0].symbol).toBe('BTC');
+    }
+    for (const q of ['GOLD', 'xyz:GOLD', 'GOLDUSDC', 'xyz:GOLD/USDC']) {
+      expect(searchSymbols(hl, q)[0].symbol).toBe('xyz:GOLD');
+    }
+  });
 });
 
 describe('technical analysis helpers', () => {

@@ -25,12 +25,16 @@ export function searchSymbols(symbols: SymbolMeta[], query: string, limit = 80):
   for (const s of symbols) {
     const id = normalize(s.symbol);
     const base = normalize(s.base);
+    // Some sources name a pair by base alone (Hyperliquid BTC, xyz:GOLD) while the
+    // display label adds the quote (BTC/USDC), so match base+quote forms too.
+    const pair = base + normalize(s.quote);
+    const fullPair = id + normalize(s.quote);
     let score: number;
-    if (id === q) score = 0;
+    if (id === q || pair === q || fullPair === q) score = 0;
     else if (base === q) score = 1;
-    else if (id.startsWith(q)) score = 2;
+    else if (id.startsWith(q) || pair.startsWith(q) || fullPair.startsWith(q)) score = 2;
     else if (base.startsWith(q)) score = 3;
-    else if (id.includes(q)) score = 4;
+    else if (id.includes(q) || pair.includes(q) || fullPair.includes(q)) score = 4;
     else continue;
     scored.push({ s, score });
   }
