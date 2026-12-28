@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest';
+import { YahooBursaSource, normalizeYahooSymbol, parseYahooChart, parseYahooSearch } from '../src/data/yahoo';
+
+const CHART = {
+  chart: {
+    result: [{
+      meta: { symbol: '1155.KL', exchangeTimezoneName: 'Asia/Kuala_Lumpur' },
+      // 2026-12-28 09:00 MYT = 01:00 UTC, then a null bar, then next day
+      timestamp: [1798429200, 1798515600, 1798602000],
+      indicators: { quote: [{ open: [10.1, null, 10.2], high: [10.18, null, 10.3], low: [10.04, null, 10.15], close: [10.12, null, 10.25], volume: [7593600, null, 1000] }] },
+    }],
+    error: null,
+  },
+};
+
+describe('Yahoo Bursa parsing', () => {
+  it('normalizes codes and names', () => {
+    expect(normalizeYahooSymbol('1155')).toBe('1155.KL');
+    expect(normalizeYahooSymbol('1155.kl')).toBe('1155.KL');
+    expect(normalizeYahooSymbol('MAYBANK')).toBe('1155.KL');
+    expect(normalizeYahooSymbol('^KLSE')).toBe('^KLSE');
+  });
+
+  it('parses chart payload, drops null bars, stamps daily at UTC midnight', () => {
+    const candles = parseYahooChart(CHART, '1D');
+    expect(candles).toHaveLength(2);
+    expect(candles[0]).toEqual({ time: Date.UTC(2026, 11, 28), open: 10.1, high: 10.18, low: 10.04, close: 10.12, volume: 7593600 });
+    expect(() => parseYahooChart({ chart: { result: null, error: { description: 'No data found' } } }, '1D')).toThrow('No data found');
+  });
+
+  it('keeps only Bursa rows from search', () => {
+    const found = parseYahooSearch({ quotes: [
+      { symbol: '1155.KL', exchange: 'KLS', quoteType: 'EQUITY', longname: 'Malayan Banking Berhad' },
+      { symbol: 'BNII.JK', exchange: 'JKT', quoteType: 'EQUITY', longname: 'Bank Maybank Indonesia' },
+      { symbol: '^KLSE', exchange: 'KLS', quoteType: 'INDEX', shortname: 'FTSE Bursa Malaysia KLCI' },
+    ] });
+    expect(found.map((s) => s.symbol)).toEqual(['1155.KL', '^KLSE']);
+    expect(found[0]).toMatchObject({ base: '1155', quote: 'MYR', market: 'stock', name: 'Malayan Banking Berhad' });
+    expect(found[1].market).toBe('index');
+  });
+});
+
+describe('Yahoo Bursa source', () => {
+  it('falls back to the allorigins proxy when direct is CORS-blocked, then remembers the route', async () => {
+    const urls: string[] = [];
+    const source = new YahooBursaSource({
+      now: () => 1798441200000,
+      fetch: async (url) => {
+        urls.push(url);
+        if (!url.includes('allorigins')) throw new TypeError('Failed to fetch');
+        return new Response(JSON.stringify({ contents: JSON.stringify(CHART) }), { status: 200 });
+      },
+    });
+    const candles = await source.fetchCandles('1155', '1D', { limit: 10 });
+    expect(candles).toHaveLength(2);
+    expect(urls[0]).toContain('query1.finance.yahoo.com/v8/finance/chart/1155.KL');
+    expect(urls[1]).toContain('api.allorigins.win/get');
+    urls.length = 0;
+    await source.fetchCandles('1155.KL', '1D', { limit: 10 });
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain('allorigins');
+  });
+
+  it('returns empty instead of asking Yahoo for intraday history it does not serve', async () => {
+    let calls = 0;
+    const source = new YahooBursaSource({
+      now: () => 1798441200000,
+      fetch: async () => { calls++; return new Response('{}', { status: 200 }); },
+    });
+    // 30 days ago at 1m: Yahoo only serves the last 7 days.
+    expect(await source.fetchCandles('1155.KL', '1m', { limit: 100, before: 1798441200000 - 30 * 86_400_000 })).toEqual([]);
+    expect(calls).toBe(0);
+  });
+
+  it('search by code works even when every proxy is down', async () => {
+    const source = new YahooBursaSource({ fetch: async () => { throw new TypeError('Failed to fetch'); } });
+    const found = await source.search('1155');
+    expect(found[0].symbol).toBe('1155.KL');
+    const byName = await source.search('maybank');
+    expect(byName.some((s) => s.symbol === '1155.KL')).toBe(true);
+  });
+});

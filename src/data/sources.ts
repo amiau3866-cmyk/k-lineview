@@ -10,6 +10,7 @@ import { KrakenSource } from './kraken';
 import { OkxSource } from './okx';
 import { PolygonSource } from './polygon';
 import { TwelveDataSource } from './twelvedata';
+import { YahooBursaSource } from './yahoo';
 import type { DataSource, MarketType, SymbolMeta } from './types';
 import type { KeyValueStorage } from '../store/layout';
 import { APP } from '../config';
@@ -23,6 +24,7 @@ export const SOURCES: readonly DataSource[] = [
   new KrakenSource(),
   ...createCcxtSources(),
   new HyperliquidSource(),
+  new YahooBursaSource(),
   new TwelveDataSource(),
   new AlpacaSource(),
   new PolygonSource(),
