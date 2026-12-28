@@ -116,6 +116,8 @@ export function ccxtExchangeFromSourceId(id: string): string | null {
 
 /** Built-in CCXT sources and `ccxt:<exchange>`. */
 export function isCcxtBackedSource(id: string): boolean {
+  // Hyperliquid has a native source (hyperliquid.ts) that needs no backend.
+  if (id === 'hyperliquid') return false;
   return isCcxtSourceId(id) || ccxtExchangeFromSourceId(id) !== null;
 }
 
@@ -713,7 +715,6 @@ export function createCcxtSources(options: CcxtSourcesOptions = {}): CcxtSource[
   return [
     new CcxtSource({ ...common, id: 'blofin', name: 'Blofin', exchange: 'blofin' }),
     new CcxtSource({ ...common, id: 'mexc', name: 'MEXC', exchange: 'mexc' }),
-    new CcxtSource({ ...common, id: 'hyperliquid', name: 'Hyperliquid', exchange: 'hyperliquid' }),
     new CcxtSource({ ...common, id: 'ccxt', name: 'CCXT', exchange: 'blofin' }),
   ];
 }

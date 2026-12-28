@@ -239,12 +239,12 @@ describe('CcxtSource', () => {
       return { body: { ohlcv: [[60_000, 1, 1, 1, 1, 1]] } };
     });
     const sources = createCcxtSources({ fetch, apiBase: 'https://ccxt.test' });
-    expect(sources.map((s) => s.id)).toEqual(['blofin', 'mexc', 'hyperliquid', 'ccxt']);
-    await sources[2].fetchCandles('BTC-USDT', '1h', { limit: 1 });
+    expect(sources.map((s) => s.id)).toEqual(['blofin', 'mexc', 'ccxt']);
+    await new CcxtSource({ fetch, apiBase: 'https://ccxt.test', id: 'ccxt:hyperliquid', exchange: 'hyperliquid' }).fetchCandles('BTC-USDT', '1h', { limit: 1 });
     const candles = calls.find((url) => url.pathname === '/ohlcv' && url.searchParams.get('exchange') === 'hyperliquid')!;
     expect(candles.searchParams.get('timeframe')).toBe('1h');
     expect(candles.searchParams.get('type')).toBe('swap');
-    await sources[3].fetchTicker('BTC-USDT');
+    await sources[2].fetchTicker('BTC-USDT');
     const ticker = calls.find((url) => url.pathname === '/ticker')!;
     expect(ticker.searchParams.get('exchange')).toBe('blofin');
     expect(ticker.searchParams.get('type')).toBe('swap');

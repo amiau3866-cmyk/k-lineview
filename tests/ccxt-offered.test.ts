@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCcxtSources } from '../src/data/ccxt';
 import { offeredSources } from '../src/data/sources';
 
-const CCXT = ['blofin', 'mexc', 'hyperliquid', 'ccxt'];
+const CCXT = ['blofin', 'mexc', 'ccxt'];
 const offered = (active?: string) => offeredSources(active).map((s) => s.id).filter((id) => CCXT.includes(id));
 
 describe('CCXT sources on a build without a same-origin backend', () => {
@@ -19,6 +19,8 @@ describe('CCXT sources on a build without a same-origin backend', () => {
     vi.stubEnv('VITE_CCXT_SAME_ORIGIN', 'false');
     expect(offered()).toEqual([]);
     expect(offeredSources().map((s) => s.id)).toContain('binance');
+    // Hyperliquid is native now and needs no backend.
+    expect(offeredSources().map((s) => s.id)).toContain('hyperliquid');
   });
 
   it('are offered there once a backend is configured', () => {
