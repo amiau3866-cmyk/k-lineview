@@ -378,6 +378,7 @@ function drawPlot(v: View, p: PlotOutput): void {
   const to = v.to - p.offset;
   const px = (i: number) => v.x(i + p.offset);
   ctx.lineWidth = p.linewidth;
+  dash(ctx, p.lineStyle ?? 'solid', p.linewidth);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'butt';
 

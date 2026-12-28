@@ -1642,6 +1642,7 @@ export class Compiler {
           index: o.plots.length,
           title: typeof constTitle === 'string' ? constTitle : `Plot ${o.plots.length + 1}`,
           style: 'line',
+          lineStyle: 'solid',
           linewidth: 1,
           offset: 0,
           histbase: 0,
@@ -1655,6 +1656,7 @@ export class Compiler {
         const color = arg('color');
         const lw = arg('linewidth');
         const style = arg('style');
+        const linestyle = arg('linestyle');
         const offset = arg('offset');
         const histbase = arg('histbase');
         const display = arg('display');
@@ -1666,6 +1668,7 @@ export class Compiler {
           if (rt.bar === 0 || rt.bar === rt.count - 1) {
             if (lw) out.linewidth = Math.max(1, Math.min(10, num(lw(f)) || 1));
             if (style) out.style = normalizeStyle(style(f));
+            if (linestyle) { const ls = String(linestyle(f)); if (ls === 'dashed' || ls === 'dotted' || ls === 'solid') out.lineStyle = ls; }
             if (offset) out.offset = Math.trunc(num(offset(f))) || 0;
             if (histbase) out.histbase = num(histbase(f)) || 0;
             if (display) out.visible = display(f) !== 'none';

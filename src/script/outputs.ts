@@ -29,6 +29,7 @@ export interface PlotOutput {
   index: number;
   title: string;
   style: PlotStyle;
+  lineStyle: LineStyle;
   linewidth: number;
   offset: number;
   histbase: number;
