@@ -5,7 +5,7 @@ import { h } from './dom';
  * moves a button into the More menu; 'timeframes' swaps the row of timeframe buttons for a
  * dropdown. Hiding the button labels comes before all of them.
  */
-export const TOPBAR_STEPS = ['install', 'shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'scripts', 'alerts', 'watchlist', 'timeframes', 'chartType', 'indicators'] as const;
+export const TOPBAR_STEPS = ['install', 'shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist', 'chartType', 'timeframes', 'scripts', 'indicators'] as const;
 export type TopbarStep = (typeof TOPBAR_STEPS)[number];
 export type TopbarItemId = Exclude<TopbarStep, 'timeframes'>;
 

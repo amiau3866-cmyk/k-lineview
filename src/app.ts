@@ -305,7 +305,7 @@ export class App {
       helpBtn,
       this.el.themeBtn,
     );
-    this.topbar = createTopbarFit({ bar: topbar, timeframes: this.el.timeframes, timeframeSelect: select, watch: [this.el.price] });
+    this.topbar = createTopbarFit({ bar: topbar, timeframes: this.el.timeframes, timeframeSelect: select, watch: [this.el.price, this.el.loadedInfo] });
     topbar.append(this.topbar.more);
     this.topbar.add(
       { id: 'chartType', el: this.styleControl.button, run: (anchor) => this.styleControl.open(anchor) },

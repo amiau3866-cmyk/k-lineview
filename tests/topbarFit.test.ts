@@ -44,7 +44,8 @@ describe('planTopbar', () => {
   it('keeps the row of timeframes on a 768px tablet', () => {
     const plan = planTopbar({ ...TABLET, available: 768 });
     expect(plan.compactTimeframes).toBe(false);
-    expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'scripts', 'alerts']);
+    expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist']);
+    expect(plan.overflow).not.toContain('scripts');
   });
 
   it.each([375, 390])('keeps the symbol, a timeframe dropdown and Indicators on a %ipx phone', (available) => {
@@ -71,7 +72,8 @@ describe('planTopbar', () => {
     // After 12 buttons and the dropdown the bar is at 440 of 500px, so Watchlist fits again but Alerts does not.
     const plan = planTopbar({ available: 500, withLabels: 1200, iconsOnly: 1080, items: items(40), timeframes: 200, more: 40 });
     expect(plan.compactTimeframes).toBe(true);
-    expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'scripts', 'alerts']);
+    expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist']);
+    expect(plan.overflow).not.toContain('scripts');
   });
 
   it('removes the More button when every button comes back', () => {
