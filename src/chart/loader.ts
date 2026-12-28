@@ -19,6 +19,10 @@ export interface LoaderHooks {
   held?(source: DataSource): boolean;
   /** Called on every first load with the held source, or null when the chart loads. */
   onHeld?(source: DataSource | null): void;
+  /** Bars the first load should cover (history range); pages back until reached or exhausted. */
+  targetBars?(): number;
+  /** Called after a first load with how many bars landed and their span. */
+  onLoaded?(info: { bars: number; from: number | null; to: number | null }): void;
 }
 
 /**
@@ -59,10 +63,43 @@ export function createDataLoader(hooks: LoaderHooks): DataLoader & { generation(
       const before = params.type === 'forward' ? params.timestamp ?? undefined : undefined;
       if (params.type === 'init') hooks.onLoading?.(true);
       try {
-        const candles = await source.fetchCandles(symbol, timeframe, { before, limit: PAGE_SIZE });
+        let candles: Candle[];
+        let exhausted = false;
+        if (params.type === 'init' && hooks.targetBars) {
+          // Page backwards until the selected history range is covered. A source may cap
+          // each page below the request (Binance 1000, Hyperliquid 5000), so a short page
+          // is not the end; an empty page or no older bar is.
+          const target = Math.max(1, hooks.targetBars());
+          const byTime = new Map<number, Candle>();
+          let cursor: number | undefined;
+          while (byTime.size < target) {
+            const page = await source.fetchCandles(symbol, timeframe, {
+              before: cursor,
+              limit: Math.min(target - byTime.size, 5000),
+            });
+            if (myGeneration !== generation) return;
+            let added = 0;
+            for (const c of page) {
+              if (!byTime.has(c.time)) { byTime.set(c.time, c); added += 1; }
+            }
+            if (page.length === 0 || added === 0) { exhausted = true; break; }
+            cursor = Math.min(...page.map((c) => c.time));
+          }
+          candles = [...byTime.values()].sort((a, b) => a.time - b.time).slice(-target);
+        } else {
+          candles = await source.fetchCandles(symbol, timeframe, { before, limit: PAGE_SIZE });
+          exhausted = candles.length === 0;
+        }
         if (myGeneration !== generation) return; // symbol or timeframe changed meanwhile
-        if (params.type === 'init') lastCandle = candles[candles.length - 1];
-        params.callback(candles.map(candleToKLine), { forward: candles.length > 0, backward: false });
+        if (params.type === 'init') {
+          lastCandle = candles[candles.length - 1];
+          hooks.onLoaded?.({
+            bars: candles.length,
+            from: candles[0]?.time ?? null,
+            to: candles[candles.length - 1]?.time ?? null,
+          });
+        }
+        params.callback(candles.map(candleToKLine), { forward: !exhausted, backward: false });
       } catch (error) {
         if (myGeneration !== generation) return;
         const message = error instanceof Error ? error.message : String(error);

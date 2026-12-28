@@ -2,6 +2,7 @@ import { normaliseChartTabOrder } from './chart/tabOrder';
 import { init, type Chart, type DeepPartial, type Overlay, type OverlayEvent, type Styles } from 'klinecharts';
 import { APP } from './config';
 import { createDataLoader } from './chart/loader';
+import { HISTORY_RANGES, barsForHistoryRange, DEFAULT_HISTORY_RANGE, type HistoryRangeId } from './chart/historyRange';
 import { getIndicatorDef, registerCustomIndicators } from './chart/indicators';
 import { DRAWING_TOOLS, registerCustomOverlays } from './chart/overlays';
 import { CHART_TYPE_LABELS, nextChartType, parseChartStyleChange, type ChartStyle } from './chart/chartStyle';
@@ -104,6 +105,8 @@ export class App {
     timeframes: h('div', { class: 'seg timeframes', role: 'group', 'aria-label': 'Timeframe' }),
     // Replaces the row of timeframe buttons when the top bar is short of room.
     timeframeSelect: h('select', { class: 'tf-select', title: 'Timeframe (Alt+1 to Alt+8)', 'aria-label': 'Timeframe' }),
+    historySelect: h('select', { class: 'history-select', title: 'History loaded (backtest covers loaded bars)', 'aria-label': 'History range' }),
+    loadedInfo: h('span', { class: 'loaded-info muted', title: 'Bars loaded on the chart' }),
     price: h('span', { class: 'price' }),
     status: h('span', { class: 'status', title: 'Live data connection' }),
     themeBtn: h('button', { class: 'icon-btn', title: 'Toggle theme (Alt+L)', 'aria-label': 'Toggle theme' }),
@@ -200,6 +203,11 @@ export class App {
     this.chart.setDataLoader(
       this.features.wrapLoader(createDataLoader({
         resolve: () => ({ source: getSource(this.layout.source), symbol: this.layout.symbol, timeframe: this.layout.timeframe }),
+        targetBars: () => barsForHistoryRange(this.layout.historyRange ?? DEFAULT_HISTORY_RANGE, this.layout.timeframe),
+        onLoaded: ({ bars, from, to }) => {
+          const fmt = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' });
+          this.el.loadedInfo.textContent = bars > 0 && from !== null && to !== null ? `${bars.toLocaleString('en-US')} bars · ${fmt(from)}–${fmt(to)}` : '';
+        },
         onError: (message) => this.toast(message, 'error'),
         onLoading: (loading) => {
           this.el.loading.hidden = !loading;
@@ -256,6 +264,10 @@ export class App {
       // Back to the current one if the symbol does not have it.
       select.value = this.layout.timeframe;
     });
+    const historySelect = this.el.historySelect;
+    historySelect.append(...HISTORY_RANGES.map((r) => h('option', { value: r.id }, r.label)));
+    historySelect.value = this.layout.historyRange ?? DEFAULT_HISTORY_RANGE;
+    historySelect.addEventListener('change', () => this.setHistoryRange(historySelect.value as HistoryRangeId));
     this.el.symbolBtn.addEventListener('click', () => this.symbolSearch.open());
     this.el.themeBtn.addEventListener('click', () => this.toggleTheme());
 
@@ -280,10 +292,12 @@ export class App {
       this.el.symbolBtn,
       this.el.timeframes,
       this.el.timeframeSelect,
+      this.el.historySelect,
       this.styleControl.el,
       indicatorsBtn,
       this.comparePanel.button,
       h('div', { class: 'spacer' }),
+      this.el.loadedInfo,
       this.el.price,
       this.el.status,
       imageBtn,
@@ -363,6 +377,7 @@ export class App {
     });
     for (const option of this.el.timeframeSelect.options) option.disabled = !allowed.includes(option.value as TimeframeId);
     this.el.timeframeSelect.value = this.layout.timeframe;
+    this.el.historySelect.value = this.layout.historyRange ?? DEFAULT_HISTORY_RANGE;
     // The symbol button may be squeezed, so a longer name does not always resize it.
     this.topbar.schedule();
     document.title = `${this.layout.symbol} ${getTimeframe(this.layout.timeframe)?.label ?? ''} chart - ${APP.name}, free TradingView alternative`;
@@ -446,6 +461,15 @@ export class App {
     this.vpan?.reset();
     this.chart.setPeriod(tf.period);
     this.updateHeader();
+  }
+
+  setHistoryRange(id: HistoryRangeId): void {
+    if (id === (this.layout.historyRange ?? DEFAULT_HISTORY_RANGE)) return;
+    this.layout = { ...this.layout, historyRange: id };
+    this.persistLayout();
+    this.el.historySelect.value = id;
+    // Reload the same symbol so the loader pages back to the new range.
+    this.chart.setSymbol(this.symbolInfo());
   }
 
   // ---------------------------------------------------------------- indicators

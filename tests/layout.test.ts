@@ -8,6 +8,7 @@ const sample: Layout = {
   source: 'coinbase',
   symbol: 'ETH-USD',
   timeframe: '4h',
+  historyRange: '60d',
   theme: 'light',
   indicators: [
     { name: 'BOLL', params: [20, 2], pane: 'main' },

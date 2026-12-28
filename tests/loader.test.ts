@@ -201,3 +201,39 @@ describe('createDataLoader', () => {
     });
   });
 });
+
+describe('history range loading', () => {
+  it('pages back until the target bar count is covered', async () => {
+    // Source caps each page at 2 bars, like Binance/Hyperliquid cap theirs.
+    const all = Array.from({ length: 10 }, (_, i) => candle((i + 1) * MIN));
+    const fetchCandles = vi.fn(async (opts: FetchCandlesOptions) =>
+      all.filter((c) => opts.before === undefined || c.time < opts.before).slice(-2),
+    );
+    const onLoaded = vi.fn();
+    const loader = createDataLoader({
+      resolve: () => ({ source: stubSource(fetchCandles), symbol: 'BTCUSDT', timeframe: '1m' }),
+      targetBars: () => 5,
+      onLoaded,
+    });
+    const { params, callback } = request('init');
+    await loader.getBars(params);
+    const data = callback.mock.calls[0][0] as KLineData[];
+    expect(data.map((d) => d.timestamp)).toEqual([6, 7, 8, 9, 10].map((n) => n * MIN));
+    expect(callback.mock.calls[0][1]).toEqual({ forward: true, backward: false });
+    expect(onLoaded).toHaveBeenCalledWith({ bars: 5, from: 6 * MIN, to: 10 * MIN });
+  });
+
+  it('stops when the source is exhausted before the target', async () => {
+    const fetchCandles = vi.fn(async (opts: FetchCandlesOptions) =>
+      opts.before === undefined ? [candle(MIN), candle(2 * MIN)] : [],
+    );
+    const loader = createDataLoader({
+      resolve: () => ({ source: stubSource(fetchCandles), symbol: 'BTCUSDT', timeframe: '1m' }),
+      targetBars: () => 5000,
+    });
+    const { params, callback } = request('init');
+    await loader.getBars(params);
+    expect((callback.mock.calls[0][0] as KLineData[]).length).toBe(2);
+    expect(callback.mock.calls[0][1]).toEqual({ forward: false, backward: false });
+  });
+});

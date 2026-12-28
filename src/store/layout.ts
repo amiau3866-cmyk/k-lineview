@@ -3,6 +3,7 @@ import { isTimeframeId, type TimeframeId } from '../data/timeframes';
 import { isChartType, isPriceScale, type ChartType, type PriceScale } from '../chart/chartStyle';
 import { sanitizeScripts, type ScriptRecord } from '../script/persist';
 import { sanitizeCompare, type CompareSymbol } from '../compare/series';
+import { DEFAULT_HISTORY_RANGE, isHistoryRangeId, type HistoryRangeId } from '../chart/historyRange';
 
 export type Theme = 'dark' | 'light';
 export type PaneKind = 'main' | 'sub';
@@ -29,6 +30,8 @@ export interface Layout {
   source: string;
   symbol: string;
   timeframe: TimeframeId;
+  /** History loaded on open (7d/30d/60d/90d/max); backtests cover the loaded bars. */
+  historyRange?: HistoryRangeId;
   theme: Theme;
   indicators: IndicatorConfig[];
   /** User scripts on the chart (source and input values). */
@@ -55,6 +58,7 @@ export const DEFAULT_LAYOUT: Readonly<Layout> = Object.freeze({
   source: 'binance',
   symbol: 'BTCUSDT',
   timeframe: '1h',
+  historyRange: DEFAULT_HISTORY_RANGE,
   theme: 'dark',
   indicators: [
     { name: 'EMA', params: [20, 50, 200], pane: 'main' },
@@ -87,6 +91,7 @@ export function sanitizeLayout(raw: unknown): Layout {
   if (typeof r.source === 'string' && r.source) layout.source = r.source;
   if (typeof r.symbol === 'string' && r.symbol) layout.symbol = r.symbol;
   if (isTimeframeId(r.timeframe)) layout.timeframe = r.timeframe;
+  if (isHistoryRangeId(r.historyRange)) layout.historyRange = r.historyRange;
   if (r.theme === 'light' || r.theme === 'dark') layout.theme = r.theme;
   if (Array.isArray(r.indicators)) {
     layout.indicators = r.indicators.map(sanitizeIndicator).filter((i): i is IndicatorConfig => i !== null);

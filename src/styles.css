@@ -192,6 +192,28 @@ button:disabled {
   color: var(--muted);
 }
 
+.history-select {
+  height: 32px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--accent-text);
+  font: 600 13px var(--font);
+  flex-shrink: 0;
+}
+
+.loaded-info {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .loaded-info {
+    display: none;
+  }
+}
+
 .tf-select {
   display: none;
   height: 32px;
