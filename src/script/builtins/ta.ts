@@ -63,24 +63,65 @@ function windowExtreme(a: Arr, b: number, n: number, sign: 1 | -1): [number, num
 
 interface Src {
   src: Arr;
+  /** Prefix sums of src, src^2 and na count, one entry per bar, for O(1) windows. */
+  pre?: Arr;
+  pre2?: Arr;
+  nans?: Arr;
 }
 interface Rec extends Src {
   out: Arr;
 }
 
-const newSrc = (): Src => ({ src: [] });
-const newRec = (): Rec => ({ src: [], out: [] });
+const newSrc = (): Src => ({ src: [], pre: [], pre2: [], nans: [] });
+const newRec = (): Rec => ({ src: [], pre: [], pre2: [], nans: [], out: [] });
+
+/** Records x at bar b and its prefix sums (from bar b-1, so re-running a bar is exact). */
+function record(st: Src, x: number, b: number): void {
+  st.src[b] = x;
+  if (!st.pre) { st.pre = []; st.pre2 = []; st.nans = []; }
+  const nan = x !== x;
+  st.pre[b] = (b > 0 ? (st.pre[b - 1] ?? 0) : 0) + (nan ? 0 : x);
+  (st.pre2 as Arr)[b] = (b > 0 ? ((st.pre2 as Arr)[b - 1] ?? 0) : 0) + (nan ? 0 : x * x);
+  (st.nans as Arr)[b] = (b > 0 ? ((st.nans as Arr)[b - 1] ?? 0) : 0) + (nan ? 1 : 0);
+}
+
+function prefixWindow(st: Src, b: number, n: number): [number, number] | null {
+  if (!st.pre || !(n >= 1) || b < n - 1) return null;
+  const from = b - n;
+  const nans = (st.nans as Arr)[b] - (from >= 0 ? (st.nans as Arr)[from] : 0);
+  if (nans > 0) return null;
+  const sum = st.pre[b] - (from >= 0 ? st.pre[from] : 0);
+  const sum2 = (st.pre2 as Arr)[b] - (from >= 0 ? (st.pre2 as Arr)[from] : 0);
+  return [sum, sum2];
+}
+
+function fastWindowSum(st: Src, b: number, n: number): number {
+  const w = prefixWindow(st, b, n);
+  return w ? w[0] : NaN;
+}
+
+function fastWindowVariance(st: Src, b: number, n: number, biased: boolean): number {
+  const w = prefixWindow(st, b, n);
+  if (!w) return NaN;
+  const mean = w[0] / n;
+  const div = biased ? n : n - 1;
+  if (!(div > 0)) return NaN;
+  const variance = (w[1] - n * mean * mean) / div;
+  // Prefix squares lose precision when values dwarf their spread; recompute exactly then.
+  if (!(variance >= 0) || variance < 1e-9 * mean * mean) return windowVariance(st.src, b, n, biased);
+  return variance;
+}
 
 function smaStep(st: Src, x: number, n: number, b: number): number {
-  st.src[b] = x;
-  return windowMean(st.src, b, n);
+  record(st, x, b);
+  return fastWindowSum(st, b, n) / n;
 }
 
 /** Exponential average seeded with a simple average, the convention scripts expect. */
 function expStep(st: Rec, x: number, n: number, b: number, alpha: number): number {
-  st.src[b] = x;
+  record(st, x, b);
   const prev = at(st.out, b - 1);
-  const out = prev !== prev ? windowMean(st.src, b, n) : alpha * x + (1 - alpha) * prev;
+  const out = prev !== prev ? fastWindowSum(st, b, n) / n : alpha * x + (1 - alpha) * prev;
   st.out[b] = out;
   return out;
 }
@@ -386,14 +427,14 @@ stateful('ta.atr', ['length'], 1, newRec, ([l], st, rt) => rmaStep(st, trueRange
 
 stateful('ta.stdev', ['source', 'length', 'biased'], 2, newSrc, ([s, l, biased], st, rt) => {
   const b = rt.bar;
-  st.src[b] = num(s);
-  return Math.sqrt(windowVariance(st.src, b, len(l), biased !== false));
+  record(st, num(s), b);
+  return Math.sqrt(fastWindowVariance(st, b, len(l), biased !== false));
 });
 
 stateful('ta.variance', ['source', 'length', 'biased'], 2, newSrc, ([s, l, biased], st, rt) => {
   const b = rt.bar;
-  st.src[b] = num(s);
-  return windowVariance(st.src, b, len(l), biased !== false);
+  record(st, num(s), b);
+  return fastWindowVariance(st, b, len(l), biased !== false);
 });
 
 stateful('ta.dev', ['source', 'length'], 2, newSrc, ([s, l], st, rt) => {
@@ -408,7 +449,7 @@ stateful('ta.dev', ['source', 'length'], 2, newSrc, ([s, l], st, rt) => {
 
 function bands(st: Src, x: number, n: number, mult: number, b: number): [number, number, number] {
   const basis = smaStep(st, x, n, b);
-  const dev = mult * Math.sqrt(windowVariance(st.src, b, n, true));
+  const dev = mult * Math.sqrt(fastWindowVariance(st, b, n, true));
   return [basis, basis + dev, basis - dev];
 }
 
@@ -847,8 +888,8 @@ stateful('ta.mode', ['source', 'length'], 2, newSrc, ([s, l], st, rt) => {
 
 stateful('math.sum', ['source', 'length'], 2, newSrc, ([s, l], st, rt) => {
   const b = rt.bar;
-  st.src[b] = num(s);
-  return windowSum(st.src, b, len(l));
+  record(st, num(s), b);
+  return fastWindowSum(st, b, len(l));
 });
 
 stateful('fixnan', ['source'], 1, () => ({ out: [] as unknown[] }), ([s], st, rt) => {

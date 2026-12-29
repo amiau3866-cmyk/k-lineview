@@ -106,7 +106,7 @@ export const LOOP_LIMIT = 100_000;
 /** Operations (bars plus loop iterations) one run of a script may use across all its bars. */
 export const RUN_BUDGET = 10_000_000;
 /** One run may also take at most this long, for work that is slow per operation, such as big arrays. */
-export const RUN_TIME_LIMIT_MS = 1000;
+export const RUN_TIME_LIMIT_MS = 5000;
 
 /**
  * What one run of a script has spent. The script's runtime and its request.security
