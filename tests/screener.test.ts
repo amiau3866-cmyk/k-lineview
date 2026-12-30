@@ -148,3 +148,38 @@ describe('runScan', () => {
     }
   });
 });
+
+describe('runScan watchlist fallback', () => {
+  it('stock screener falls back to All symbols when the watchlist has no stock rows', async () => {
+    const storage = new MemoryStorage();
+    // Fresh Kandle watchlist: crypto only.
+    storage.setItem('kandle:watchlist', JSON.stringify({
+      version: 1, open: false,
+      items: [{ source: 'binance', symbol: 'BTCUSDT' }, { source: 'binance', symbol: 'ETHUSDT' }],
+    }));
+    const aligned = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    const bars = Array.from({ length: 30 }, (_, i) => candle(aligned - (30 - i) * 3_600_000, 10 + i / 10, 1000));
+    const { getSource } = await import('../src/data/sources');
+    const yahoo = getSource('yahoo-bursa') as unknown as Record<string, unknown>;
+    const originalFetch = yahoo.fetchCandles;
+    const originalList = yahoo.listSymbols;
+    yahoo.fetchCandles = async () => bars;
+    yahoo.listSymbols = async () => [
+      meta('1155.KL', { base: '1155', quote: 'MYR', market: 'stock', name: 'MAYBANK', exchange: 'Bursa Malaysia' }),
+      meta('1295.KL', { base: '1295', quote: 'MYR', market: 'stock', name: 'PBBANK', exchange: 'Bursa Malaysia' }),
+    ];
+    try {
+      const result = await runScan({
+        kind: 'stock', filters: defaultFilters(), sort: { key: 'symbol', dir: 1 },
+        timeframe: '1h', storage,
+      });
+      expect(result.watchlistFallback).toBe(true);
+      expect(result.scanned).toBe(2);
+      expect(result.rows.map((r) => r.meta.symbol)).toEqual(['1155.KL', '1295.KL']);
+      expect(result.errors).toEqual([]);
+    } finally {
+      yahoo.fetchCandles = originalFetch;
+      yahoo.listSymbols = originalList;
+    }
+  });
+});

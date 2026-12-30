@@ -3,7 +3,8 @@ import { init, type Chart, type DeepPartial, type Overlay, type OverlayEvent, ty
 import { APP } from './config';
 import { createDataLoader } from './chart/loader';
 import { barsForHistoryRange, DEFAULT_HISTORY_RANGE, type HistoryRangeId } from './chart/historyRange';
-import { createScreenerPanel, type ScreenerPanel } from './screener/panel';
+import type { ScreenerPanel } from './screener/panel';
+import { createBottomWindow, type BottomTab, type BottomWindow } from './ui/bottomWindow';
 import type { ScreenerKind } from './screener/logic';
 import { getIndicatorDef, registerCustomIndicators } from './chart/indicators';
 import { DRAWING_TOOLS, registerCustomOverlays, type TrendLineData } from './chart/overlays';
@@ -133,6 +134,10 @@ export class App {
   private readonly comparePanel: ComparePanel;
   private topbar!: TopbarFit;
   private screener: ScreenerPanel | null = null;
+  private screenerLoading: Promise<ScreenerPanel> | null = null;
+  private screenerKind: ScreenerKind = 'crypto';
+  private bottom: BottomWindow | null = null;
+  private bottomSeq = 0;
   private screenerBtn: HTMLButtonElement | null = null;
   private screenerMenu: HTMLElement | null = null;
 
@@ -493,22 +498,91 @@ export class App {
     document.addEventListener('pointerdown', onDown, true);
   }
 
-  /** Opens the bottom screener panel (Stock or Crypto); first open scans once. */
-  openScreener(kind: ScreenerKind): void {
-    if (this.screenerMenu) this.screenerMenu.hidden = true;
-    this.screenerBtn?.setAttribute('aria-expanded', 'false');
-    if (!this.screener) {
-      this.screener = createScreenerPanel({
+  // ---------------------------------------------------------------- bottom window
+
+  /** The one bottom window (Editor / Strategy / Screener tabs), created on first use. */
+  private ensureBottom(): BottomWindow {
+    if (!this.bottom) {
+      this.bottom = createBottomWindow({
+        onSelect: (tab) => void this.activateBottom(tab),
+        onClose: () => this.closeBottom(),
+      });
+      this.root.querySelector('.workspace')?.after(this.bottom.root);
+    }
+    return this.bottom;
+  }
+
+  private updateBottomButtons(): void {
+    const open = this.bottom?.isOpen() ?? false;
+    const tab = this.bottom?.activeTab();
+    this.screenerBtn?.classList.toggle('active', open && tab === 'screener');
+    this.scriptsBtn.classList.toggle('active', open && tab !== 'screener');
+  }
+
+  private closeBottom(): void {
+    this.bottomSeq += 1;
+    this.screener?.close();
+    this.scriptPanel?.close();
+    this.bottom?.hide();
+    this.updateBottomButtons();
+  }
+
+  /**
+   * Brings a bottom tab to the front. Editor/Strategy and Screener modules
+   * lazy-load on first use; switching tabs never stacks panels.
+   */
+  private async activateBottom(tab: BottomTab, opts: { scriptId?: string; kind?: ScreenerKind } = {}): Promise<void> {
+    const bottom = this.ensureBottom();
+    const seq = ++this.bottomSeq;
+    bottom.show(tab);
+    this.updateBottomButtons();
+    if (tab === 'screener') {
+      if (opts.kind) this.screenerKind = opts.kind;
+      this.scriptPanel?.close();
+      const panel = await this.loadScreenerPanel();
+      if (seq !== this.bottomSeq) return;
+      panel.open(this.screenerKind);
+    } else {
+      this.screener?.close();
+      const panel = await this.loadScriptPanel();
+      if (seq !== this.bottomSeq) return;
+      if (tab === 'strategy') {
+        if (bottom.root.getBoundingClientRect().height < 400) {
+          bottom.root.style.height = `${Math.min(400, Math.max(240, window.innerHeight - 260))}px`;
+        }
+        panel.showStrategy(opts.scriptId);
+      } else if (opts.scriptId) {
+        panel.openTab('editor', opts.scriptId);
+      } else {
+        panel.open(); // draft tab; onTabChange syncs the shell tab
+      }
+    }
+    this.updateBottomButtons();
+  }
+
+  private loadScreenerPanel(): Promise<ScreenerPanel> {
+    if (this.screener) return Promise.resolve(this.screener);
+    this.screenerLoading ??= import('./screener/panel').then(({ createScreenerPanel }) => {
+      const panel = createScreenerPanel({
         storage: this.storage,
         timeframe: () => this.layout.timeframe,
         activeSource: () => this.layout.source,
         onPick: (sourceId, meta) => this.setSymbol(sourceId, meta),
         toast: (m, k) => this.toast(m, k),
-        onVisibilityChange: (open) => this.screenerBtn?.classList.toggle('active', open),
+        onVisibilityChange: () => this.updateBottomButtons(),
       });
-      this.root.querySelector('.workspace')?.after(this.screener.root);
-    }
-    this.screener.open(kind);
+      this.ensureBottom().body.append(panel.root);
+      this.screener = panel;
+      return panel;
+    });
+    return this.screenerLoading;
+  }
+
+  /** Opens the Screener tab (Stock or Crypto); first open of each scans once. */
+  openScreener(kind: ScreenerKind): void {
+    if (this.screenerMenu) this.screenerMenu.hidden = true;
+    this.screenerBtn?.setAttribute('aria-expanded', 'false');
+    void this.activateBottom('screener', { kind });
   }
 
   setTimeframe(id: TimeframeId): void {
@@ -1187,8 +1261,7 @@ export class App {
   async showStrategyResults(scriptId?: string): Promise<void> {
     // The ids this takes come from the main chart's scripts.
     if (scriptId) this.features.focusPane(1);
-    const panel = await this.loadScriptPanel();
-    panel.showStrategy(scriptId);
+    await this.activateBottom('strategy', { scriptId });
   }
 
   private loadScriptPanel(): Promise<ScriptPanel> {
@@ -1204,14 +1277,18 @@ export class App {
         },
         storage: this.storage,
         toast: (m, k) => this.toast(m, k),
-        onVisibilityChange: (open) => this.scriptsBtn.classList.toggle('active', open),
+        onVisibilityChange: () => this.updateBottomButtons(),
+        onTabChange: (tab) => {
+          if (this.bottom?.isOpen() && this.bottom.activeTab() !== 'screener') this.bottom.show(tab);
+          this.updateBottomButtons();
+        },
         onShowTime: (time) => (focusedChart()?.chart() ?? this.chart).scrollToTimestamp(time, 200),
         history: {
           get: () => this.layout.historyRange ?? DEFAULT_HISTORY_RANGE,
           set: (id) => this.setHistoryRange(id),
         },
       });
-      this.root.querySelector('.workspace')?.after(panel.root);
+      this.ensureBottom().body.append(panel.root);
       this.scriptPanel = panel;
       return panel;
     });
@@ -1220,13 +1297,17 @@ export class App {
 
   async openScriptEditor(scriptId?: string): Promise<void> {
     if (scriptId) this.features.focusPane(1);
-    const panel = await this.loadScriptPanel();
-    panel.open(scriptId);
+    await this.activateBottom('editor', { scriptId });
   }
 
   async toggleScriptEditor(): Promise<void> {
-    const panel = await this.loadScriptPanel();
-    panel.toggle();
+    // Scripts button toggles the bottom window when a script tab is front;
+    // from the Screener tab it switches Editor/Strategy to the front instead.
+    if (this.bottom?.isOpen() && this.bottom.activeTab() !== 'screener') {
+      this.closeBottom();
+      return;
+    }
+    await this.activateBottom('editor');
   }
 
   // ---------------------------------------------------------------- CSV import

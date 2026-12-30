@@ -5,9 +5,9 @@ import type { Candle, DataSource, FetchCandlesOptions, FetchLike, SubscribeOptio
 
 /**
  * Yahoo Finance Bursa Malaysia (.KL) — unofficial, delayed, no key.
- * Yahoo sends no CORS headers, so browser requests go direct first (in case
- * that ever changes), then our own Cloudflare proxy (worker/yahoo-proxy.js,
- * Bursa chart/search whitelist), then public CORS proxies as last resort.
+ * Yahoo sends no CORS headers, so browser requests go through our own
+ * Cloudflare proxy first (worker/yahoo-proxy.js, Bursa chart/search
+ * whitelist), then direct, then public CORS proxies as last resort.
  * Data is delayed/end-of-day quality, not a live feed; chart polls 1/min.
  */
 
@@ -173,8 +173,8 @@ export class YahooBursaSource implements DataSource {
     const enc = encodeURIComponent(url);
     const parsed = new URL(url);
     return [
-      { url, unwrap: false },
       { url: `${YAHOO_PROXY}${parsed.pathname}${parsed.search}`, unwrap: false },
+      { url, unwrap: false },
       { url: `https://api.allorigins.win/get?url=${enc}`, unwrap: true },
       { url: `https://api.allorigins.win/raw?url=${enc}`, unwrap: false },
       { url: `https://api.codetabs.com/v1/proxy?quest=${enc}`, unwrap: false },

@@ -1,0 +1,87 @@
+/* One bottom window: Editor / Strategy / Screener tabs, like TradingView. */
+
+.bottom-window {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 160px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.bottom-window[hidden] {
+  display: none;
+}
+
+.bw-resize {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: 8px;
+  cursor: ns-resize;
+  z-index: 2;
+}
+
+.bw-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.bw-tabs {
+  display: flex;
+  gap: 2px;
+}
+
+.bw-tab {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.bw-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.bw-tab.active {
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+  border-radius: 6px 6px 0 0;
+}
+
+.bw-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Tab modules fill the window; the shell owns height, resize and close. */
+.bw-body > .script-panel,
+.bw-body > .screener-panel {
+  height: auto !important;
+  flex: 1;
+  min-height: 0;
+  border-top: 0;
+}
+
+.bw-body .sp-resize,
+.bw-body .sp-tabs,
+.bw-body .sp-close,
+.bw-body .scr-resize,
+.bw-body .scr-close,
+.bw-body .scr-title {
+  display: none;
+}

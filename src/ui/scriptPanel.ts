@@ -32,6 +32,8 @@ export interface ScriptPanelOptions {
   storage: KeyValueStorage;
   toast: (message: string, kind?: 'info' | 'error') => void;
   onVisibilityChange?: (open: boolean) => void;
+  /** Tab changed inside the panel, so a hosting bottom window can follow. */
+  onTabChange?: (tab: 'editor' | 'strategy') => void;
   /** Scrolls the chart to a time (clicking a trade in the Strategy tab). */
   onShowTime?: (time: number) => void;
   /** History range (7D/30D), set from the Strategy section; backtests cover the loaded bars. */
@@ -49,6 +51,8 @@ export interface ScriptPanel {
   run(): RunScriptResult;
   /** Opens the panel on the Strategy tab, showing the strategy with `id` if given. */
   showStrategy(id?: string): void;
+  /** Opens the panel on a specific tab (bottom-window tab switch). */
+  openTab(tab: 'editor' | 'strategy', scriptId?: string): void;
   /** Writes the draft now instead of a moment after the last edit (before a reload). */
   saveDraft(): void;
 }
@@ -135,7 +139,7 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
   const status = h('span', { class: 'sp-status muted', 'aria-live': 'polite' });
   const runBtn = h('button', { class: 'btn btn-primary sp-run', title: 'Add to chart (Ctrl+Enter or Cmd+Enter)' }) as HTMLButtonElement;
   const newBtn = h('button', { class: 'btn sp-new', title: 'Start a new script' }, 'New');
-  const closeBtn = h('button', { class: 'icon-btn', title: 'Close editor (Alt+S)', 'aria-label': 'Close editor', html: ICONS.close });
+  const closeBtn = h('button', { class: 'icon-btn sp-close', title: 'Close editor (Alt+S)', 'aria-label': 'Close editor', html: ICONS.close });
   const message = h('div', { class: 'sp-message', role: 'status' });
   const editorHost = h('div', { class: 'sp-editor' });
   const resize = h('div', { class: 'sp-resize', title: 'Drag to resize', role: 'separator', 'aria-orientation': 'horizontal' });
@@ -176,6 +180,7 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
     strategyTools.hidden = onEditor;
     strategyPane.hidden = onEditor;
     strategy.setVisible(!root.hidden && !onEditor);
+    opts.onTabChange?.(tab);
     saveDraft();
   };
 
@@ -379,6 +384,15 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
       setTab(tab);
       opts.onVisibilityChange?.(true);
       if (tab === 'editor') requestAnimationFrame(() => view.focus());
+    },
+    openTab(next: 'editor' | 'strategy', scriptId?: string) {
+      if (next === 'strategy') {
+        panel.showStrategy(scriptId);
+        return;
+      }
+      panel.open(scriptId);
+      setTab('editor');
+      requestAnimationFrame(() => view.focus());
     },
     showStrategy(id?: string) {
       // The overview needs room for the figures, the equity curve and the stats table.

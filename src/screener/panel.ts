@@ -84,10 +84,19 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
   let scanning = false;
 
   const title = h('span', { class: 'scr-title' });
+  const switchBtns: Record<ScreenerKind, HTMLButtonElement> = {
+    stock: h('button', { class: 'scr-switch-btn', type: 'button', onclick: () => panel.open('stock') }, 'Stock') as HTMLButtonElement,
+    crypto: h('button', { class: 'scr-switch-btn', type: 'button', onclick: () => panel.open('crypto') }, 'Crypto') as HTMLButtonElement,
+  };
+  const switcher = h('div', { class: 'scr-switch', role: 'group', 'aria-label': 'Screener type' },
+    switchBtns.stock,
+    switchBtns.crypto,
+    h('button', { class: 'scr-switch-btn', type: 'button', disabled: true, title: 'Pine Screener — coming later' }, 'Pine'),
+  );
   const tfLabel = h('span', { class: 'scr-tf muted' });
   const status = h('span', { class: 'scr-status muted', 'aria-live': 'polite' });
   const scanBtn = h('button', { class: 'btn btn-primary scr-scan', type: 'button' }, 'Scan') as HTMLButtonElement;
-  const closeBtn = h('button', { class: 'icon-btn', title: 'Close screener', 'aria-label': 'Close screener', html: ICONS.close });
+  const closeBtn = h('button', { class: 'icon-btn scr-close', title: 'Close screener', 'aria-label': 'Close screener', html: ICONS.close });
   const presetRow = h('div', { class: 'scr-chips', role: 'group', 'aria-label': 'Preset screens' });
   const watchSelect = h('select', { class: 'scr-select', 'aria-label': 'Watchlist filter', title: 'Watchlist filter' },
     h('option', { value: 'watchlist' }, 'Watchlist'),
@@ -103,7 +112,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     'section',
     { class: 'screener-panel', hidden: true, 'aria-label': 'Screener' },
     resize,
-    h('header', { class: 'scr-head' }, title, tfLabel, h('span', { class: 'spacer' }), status, scanBtn, closeBtn),
+    h('header', { class: 'scr-head' }, title, switcher, tfLabel, h('span', { class: 'spacer' }), status, scanBtn, closeBtn),
     h('div', { class: 'scr-tools' }, presetRow),
     h('div', { class: 'scr-tools' }, watchSelect, filterChips, addFilterBtn),
     progress,
@@ -117,6 +126,10 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
 
   function renderHead(): void {
     title.textContent = SCREENER_TITLES[kind];
+    for (const k of ['stock', 'crypto'] as const) {
+      switchBtns[k].classList.toggle('active', k === kind);
+      switchBtns[k].setAttribute('aria-pressed', String(k === kind));
+    }
     tfLabel.textContent = `Timeframe: ${getTimeframe(opts.timeframe())?.label ?? opts.timeframe()} (chart)`;
     watchSelect.value = state().filters.watchlistOnly ? 'watchlist' : 'all';
     scanBtn.disabled = scanning;
@@ -287,6 +300,10 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     );
     const notes: HTMLElement[] = [];
     if (result.rows.length === 0) notes.push(h('p', { class: 'scr-empty muted' }, 'No matches. Loosen the filters and Scan again.'));
+    if (result.watchlistFallback) {
+      notes.push(h('p', { class: 'scr-note muted' },
+        `No ${kind === 'stock' ? 'stock' : 'crypto'} symbols in your Kandle watchlist — showing All symbols. Add symbols to the watchlist to scan only those.`));
+    }
     if (kind === 'stock') {
       notes.push(h('p', { class: 'scr-note muted' }, 'Stock universe: Kandle popular list + your watchlist rows. Yahoo Bursa data is delayed.'));
     }
@@ -332,6 +349,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       });
       if (seq !== scanSeq) return;
       states[scanKind].result = result;
+      if (result.watchlistFallback) states[scanKind].filters.watchlistOnly = false;
       states[scanKind].stale = false;
       states[scanKind].scannedOnce = true;
     } catch (error) {
@@ -464,13 +482,20 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
   const panel: ScreenerPanel = {
     root,
     open(next: ScreenerKind) {
-      const wasHidden = root.hidden;
+      if (scanning && next !== kind) {
+        // Quick switch mid-scan: abandon the old scan, the new kind scans below.
+        scanSeq += 1;
+        scanning = false;
+        progress.hidden = true;
+      }
+      closeFilterMenu();
       kind = next;
       root.hidden = false;
       renderAll();
       opts.onVisibilityChange?.(true);
-      // First click direct scan: opening a screener that has not scanned yet scans once.
-      if ((wasHidden || !state().scannedOnce) && !scanning) void scan();
+      // First click direct scan: a screener that has not scanned yet scans
+      // once. Reopening or switching back keeps results; re-scan is manual.
+      if (!state().scannedOnce && !scanning) void scan();
     },
     close() {
       scanSeq += 1;

@@ -189,6 +189,8 @@ export interface ScanResult {
   scanned: number;
   timeframe: TimeframeId;
   scannedAt: number;
+  /** Watchlist had no rows for this screener, so the scan used All symbols instead. */
+  watchlistFallback: boolean;
 }
 
 /** Metrics from closed bars, oldest first. Null when there is not enough data. */
@@ -288,6 +290,25 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
   const allowed = filters.exchanges.length > 0 ? sources.filter((s) => filters.exchanges.includes(s.id)) : sources;
   const errors: ScanError[] = [];
   let candidates: Candidate[] = [];
+  let watchlistFallback = false;
+
+  const allCandidates = async (): Promise<Candidate[]> => {
+    const out: Candidate[] = [];
+    for (const source of allowed) {
+      try {
+        const list = await loadSymbols(source, storage);
+        for (const meta of list) {
+          // A source may cover several markets (Twelve Data): keep this screener's rows.
+          if (meta.market && !SCREENER_MARKETS[kind].includes(meta.market)) continue;
+          if (passesSecurityFilters(meta, filters)) out.push({ source, meta });
+        }
+      } catch (error) {
+        errors.push({ label: source.name, message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    out.sort((a, b) => a.meta.symbol.localeCompare(b.meta.symbol) || a.source.name.localeCompare(b.source.name));
+    return out;
+  };
 
   if (filters.watchlistOnly) {
     const items = loadWatchlist(storage).items.filter((i) => byId.has(i.source));
@@ -304,20 +325,15 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
       meta ??= { symbol: item.symbol, base: item.symbol, quote: '', pricePrecision: 2, volumePrecision: 4 };
       if (passesSecurityFilters(meta, filters)) candidates.push({ source, meta });
     }
-  } else {
-    for (const source of allowed) {
-      try {
-        const list = await loadSymbols(source, storage);
-        for (const meta of list) {
-          // A source may cover several markets (Twelve Data): keep this screener's rows.
-          if (meta.market && !SCREENER_MARKETS[kind].includes(meta.market)) continue;
-          if (passesSecurityFilters(meta, filters)) candidates.push({ source, meta });
-        }
-      } catch (error) {
-        errors.push({ label: source.name, message: error instanceof Error ? error.message : String(error) });
-      }
+    // A fresh Kandle watchlist is crypto-only, so Stock Screener would scan
+    // nothing and look broken. With no watchlist rows for this screener at
+    // all, fall back to All symbols (the popular list for stocks).
+    if (items.length === 0) {
+      watchlistFallback = true;
+      candidates = await allCandidates();
     }
-    candidates.sort((a, b) => a.meta.symbol.localeCompare(b.meta.symbol) || a.source.name.localeCompare(b.source.name));
+  } else {
+    candidates = await allCandidates();
   }
 
   const total = candidates.length;
@@ -350,5 +366,6 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
     scanned: candidates.length,
     timeframe,
     scannedAt: Date.now(),
+    watchlistFallback,
   };
 }
