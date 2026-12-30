@@ -24,7 +24,7 @@ export const DRAWING_TYPES = [
 ] as const;
 
 /** Data source ids, matching SOURCES in src/data/sources.ts. */
-export const EXCHANGES = ['binance', 'coinbase', 'bybit', 'okx', 'kraken', 'blofin', 'mexc', 'ccxt', 'hyperliquid', 'yahoo-bursa', 'twelvedata', 'alpaca', 'polygon', 'csv'] as const;
+export const EXCHANGES = ['binance', 'coinbase', 'bybit', 'okx', 'kraken', 'blofin', 'mexc', 'ccxt', 'hyperliquid', 'hyperliquid-archive', 'yahoo-bursa', 'twelvedata', 'alpaca', 'polygon', 'csv'] as const;
 
 /** A listed source, or any other CCXT exchange as `ccxt:<id>` (for example `ccxt:kucoin`). */
 const CCXT_DYNAMIC_SOURCE = /^ccxt:[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/;

@@ -32,6 +32,7 @@ import { createFeatures, type Features } from './features';
 import { displayName, fullName } from './data/search';
 import { keyStore } from './data/keys';
 import { createDataSourcesButton } from './ui/dataSources';
+import { candlesToCsv, csvFileName, downloadCsv } from './data/csvExport';
 import { ScriptManager, scriptApi } from './script/manager';
 import { symbolContext } from './script/render';
 import { scriptRows } from './ui/scriptInputs';
@@ -303,6 +304,7 @@ export class App {
       h('span', { class: 'tb-label' }, 'Indicators'),
     );
     const imageBtn = h('button', { class: 'icon-btn', dataset: { action: 'image' }, title: 'Save chart image', 'aria-label': 'Save chart image', html: ICONS.camera, onclick: () => this.saveImage() });
+    const csvBtn = h('button', { class: 'icon-btn', dataset: { action: 'candles-csv' }, title: 'Download chart candles as CSV (loaded period, current timeframe)', 'aria-label': 'Download chart candles as CSV', html: ICONS.install, onclick: () => this.saveCandlesCsv() });
     const helpBtn = h('button', { class: 'icon-btn', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts', html: ICONS.keyboard, onclick: () => this.helpModal.open() });
     const installBtn = h(
       'button',
@@ -326,6 +328,7 @@ export class App {
       this.el.price,
       this.el.status,
       imageBtn,
+      csvBtn,
       installBtn,
       helpBtn,
       this.el.themeBtn,
@@ -338,6 +341,7 @@ export class App {
       { id: 'indicators', el: indicatorsBtn },
       { id: 'compare', el: this.comparePanel.button },
       { id: 'image', el: imageBtn },
+      { id: 'candlesCsv', el: csvBtn },
       { id: 'shortcuts', el: helpBtn },
       { id: 'theme', el: this.el.themeBtn },
       { id: 'install', el: installBtn },
@@ -929,6 +933,24 @@ export class App {
     const labels: Record<StreamStatus, string> = { connecting: 'Connecting', live: 'Live', reconnecting: 'Reconnecting', closed: 'Offline', polling: 'Polling', delayed: 'Delayed', static: 'Static' };
     this.el.status.className = `status status-${status}`;
     this.el.status.replaceChildren(h('span', { class: 'dot' }), h('span', { class: 'status-label' }, labels[status]));
+  }
+
+  /** Downloads the candles currently loaded on the chart as CSV. */
+  private saveCandlesCsv(): void {
+    const candles = this.chart.getDataList().map((d) => ({
+      time: d.timestamp,
+      open: d.open,
+      high: d.high,
+      low: d.low,
+      close: d.close,
+      volume: d.volume ?? 0,
+    }));
+    if (candles.length === 0) {
+      this.toast('No candles loaded yet', 'error');
+      return;
+    }
+    downloadCsv(csvFileName(this.layout.symbol, this.layout.timeframe), candlesToCsv(candles));
+    this.toast(`Saved ${candles.length.toLocaleString('en-US')} candles as CSV`);
   }
 
   private saveImage(): void {

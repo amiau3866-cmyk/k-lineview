@@ -5,6 +5,7 @@ import { CoinbaseSource } from './coinbase';
 import { ccxtExchangeFromSourceId, createCcxtSources, dynamicCcxtSource, hasCcxtBackend, isCcxtBackedSource } from './ccxt';
 import { CsvSource } from './csv';
 import { HyperliquidSource } from './hyperliquid';
+import { HyperliquidArchiveSource } from './hyperliquidArchive';
 import { keyStore } from './keys';
 import { KrakenSource } from './kraken';
 import { OkxSource } from './okx';
@@ -24,6 +25,7 @@ export const SOURCES: readonly DataSource[] = [
   new KrakenSource(),
   ...createCcxtSources(),
   new HyperliquidSource(),
+  new HyperliquidArchiveSource(),
   new YahooBursaSource(),
   new TwelveDataSource(),
   new AlpacaSource(),

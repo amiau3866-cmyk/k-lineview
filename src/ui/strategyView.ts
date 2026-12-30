@@ -5,6 +5,7 @@
 import type { ScriptManager } from '../script/manager';
 import { RISK_RULE_LABELS, type ClosedTrade, type OpenTradeReport, type StrategyReport } from '../script/strategy';
 import { h } from './dom';
+import { csvFileName, downloadCsv, tradesToCsv } from '../data/csvExport';
 import './strategyView.css';
 
 export interface StrategyViewOptions {
@@ -72,7 +73,21 @@ export function createStrategyView(opts: StrategyViewOptions): StrategyView {
   const picker = h('select', { class: 'sp-select', 'aria-label': 'Strategy', title: 'Strategy to show' }) as HTMLSelectElement;
   const overviewBtn = h('button', { class: 'st-seg active', type: 'button', 'aria-pressed': 'true' }, 'Overview');
   const tradesBtn = h('button', { class: 'st-seg', type: 'button', 'aria-pressed': 'false' }, 'List of trades');
-  const tools = h('div', { class: 'st-tools' }, picker, h('div', { class: 'st-segs', role: 'group', 'aria-label': 'Results view' }, overviewBtn, tradesBtn));
+  const tradesCsvBtn = h(
+    'button',
+    {
+      class: 'st-seg',
+      type: 'button',
+      title: 'Download every backtest trade as CSV',
+      onclick: () => {
+        if (!lastReport) return;
+        const name = strategies().find((s) => s.id === selected)?.shortTitle ?? 'strategy';
+        downloadCsv(csvFileName(`${name}-trades`, 'backtest'), tradesToCsv(lastReport.trades, lastReport.openTrades));
+      },
+    },
+    'Trades CSV',
+  );
+  const tools = h('div', { class: 'st-tools' }, picker, h('div', { class: 'st-segs', role: 'group', 'aria-label': 'Results view' }, overviewBtn, tradesBtn, tradesCsvBtn));
 
   const kpis = h('div', { class: 'st-kpis' });
   const canvas = h('canvas', { class: 'st-canvas', 'aria-label': 'Equity curve' }) as HTMLCanvasElement;

@@ -14,6 +14,7 @@ const items = (width: number, overrides: Partial<Record<TopbarItemId, number>> =
   data: width,
   agent: width,
   image: width,
+  candlesCsv: width,
   share: width,
   shortcuts: width,
   theme: width,
@@ -37,7 +38,7 @@ describe('planTopbar', () => {
   it('moves the least needed buttons into the menu at 1024px', () => {
     expect(planTopbar({ ...DESKTOP, available: 1024 })).toEqual({
       labels: false,
-      overflow: ['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare'],
+      overflow: ['shortcuts', 'image', 'candlesCsv', 'share', 'theme', 'data', 'agent', 'layout', 'replay'],
       compactTimeframes: false,
     });
   });
@@ -45,7 +46,7 @@ describe('planTopbar', () => {
   it('keeps the row of timeframes on a 768px tablet', () => {
     const plan = planTopbar({ ...TABLET, available: 768 });
     expect(plan.compactTimeframes).toBe(false);
-    expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist', 'chartType']);
+    expect(plan.overflow).toEqual(['shortcuts', 'image', 'candlesCsv', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist']);
     expect(plan.overflow).not.toContain('screener');
   });
 
@@ -54,7 +55,7 @@ describe('planTopbar', () => {
     expect(plan.compactTimeframes).toBe(true);
     expect(plan.overflow).not.toContain('indicators');
     // 'install' is left out of the measurements: its button is hidden until the browser offers.
-    expect(plan.overflow).toEqual(TOPBAR_STEPS.filter((s) => s !== 'timeframes' && s !== 'indicators' && s !== 'install'));
+    expect(plan.overflow).toEqual(TOPBAR_STEPS.filter((s) => s !== 'timeframes' && s !== 'indicators' && s !== 'install' && s !== 'scripts'));
   });
 
   it('counts the More button once', () => {
@@ -66,14 +67,14 @@ describe('planTopbar', () => {
   it('skips items that are not in the bar', () => {
     const { data: _data, ...rest } = items(40);
     const plan = planTopbar({ available: 900, withLabels: 1200, iconsOnly: 1040, items: rest, timeframes: 200, more: 40 });
-    expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'agent']);
+    expect(plan.overflow).toEqual(['shortcuts', 'image', 'candlesCsv', 'share', 'theme']);
   });
 
   it('brings back the most needed buttons when the dropdown frees more room than was missing', () => {
     // After 12 buttons and the dropdown the bar is at 440 of 500px, so Watchlist fits again but Alerts does not.
     const plan = planTopbar({ available: 500, withLabels: 1200, iconsOnly: 1080, items: items(40), timeframes: 200, more: 40 });
     expect(plan.compactTimeframes).toBe(true);
-    expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist']);
+    expect(plan.overflow).toEqual(['shortcuts', 'image', 'candlesCsv', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts']);
     expect(plan.overflow).not.toContain('screener');
   });
 
@@ -85,7 +86,7 @@ describe('planTopbar', () => {
   it('moves everything when even that is not enough', () => {
     const plan = planTopbar({ available: 200, withLabels: 1200, iconsOnly: 1000, items: items(40), timeframes: 200, more: 40 });
     expect(plan.compactTimeframes).toBe(true);
-    expect(plan.overflow).toHaveLength(15);
+    expect(plan.overflow).toHaveLength(16);
   });
 });
 
