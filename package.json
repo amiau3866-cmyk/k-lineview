@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && pnpm --filter kandle-mcp build",
+    "build:pages": "BASE_PATH=/k-lineview/ VITE_CCXT_SAME_ORIGIN=false pnpm build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
