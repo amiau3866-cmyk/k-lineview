@@ -117,12 +117,17 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
   const status = h('span', { class: 'scr-status muted', 'aria-live': 'polite' });
   const scanBtn = h('button', { class: 'btn btn-primary scr-scan', type: 'button' }, 'Scan') as HTMLButtonElement;
   const closeBtn = h('button', { class: 'icon-btn scr-close', title: 'Close screener', 'aria-label': 'Close screener', html: ICONS.close });
+  const presetPills = h('div', { class: 'scr-preset-pills' });
+  const moreBtn = h('button', {
+    class: 'scr-preset-pill scr-more-btn', type: 'button', hidden: true,
+    'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'More screens',
+  }, 'More ⌄') as HTMLButtonElement;
   const presetRow = h('div', { class: 'scr-presets', role: 'group', 'aria-label': 'Preset screens' });
   const screenNameBtn = h('button', {
     class: 'scr-screen-name', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
     title: 'Saved screens',
   }) as HTMLButtonElement;
-  const saveBtn = h('button', { class: 'scr-save-btn', type: 'button', hidden: true }, 'Save') as HTMLButtonElement;
+  const saveBtn = h('button', { class: 'scr-save-btn', type: 'button' }, 'Save') as HTMLButtonElement;
   const watchSelect = h('select', { class: 'scr-select', 'aria-label': 'Watchlist filter', title: 'Watchlist filter' },
     h('option', { value: 'watchlist' }, 'Watchlist'),
     h('option', { value: 'all' }, 'All symbols'),
@@ -138,7 +143,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     { class: 'screener-panel', hidden: true, 'aria-label': 'Screener' },
     resize,
     h('header', { class: 'scr-head' }, title, switcher, tfLabel, h('span', { class: 'spacer' }), status, scanBtn, closeBtn),
-    h('div', { class: 'scr-name-row' }, screenNameBtn, saveBtn),
+    h('div', { class: 'scr-name-row' }, screenNameBtn),
     presetRow,
     h('div', { class: 'scr-tools' }, strategySelect, watchSelect, filterChips, addFilterBtn),
     progress,
@@ -184,7 +189,17 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       h('span', { class: 'scr-screen-chevron', 'aria-hidden': 'true' }, '⌄'),
     );
     screenNameBtn.title = state().dirty ? `${state().screenName} — unsaved changes` : 'Saved screens';
-    saveBtn.hidden = !state().dirty;
+    // Save is always the last, always-visible item on the preset row (see
+    // renderPresets); it enables once the setup is custom/unsaved. Its label
+    // says which flow runs: update the named saved screen, or name a new one.
+    saveBtn.disabled = !state().dirty;
+    const namedSaved = saved.some((x) => x.kind === kind && x.name === state().screenName);
+    saveBtn.textContent = namedSaved ? 'Save' : 'Save as…';
+    saveBtn.title = !state().dirty
+      ? 'No unsaved changes'
+      : namedSaved
+        ? `Save changes to "${state().screenName}"`
+        : 'Save this custom screen under a name';
   }
 
   function applyPreset(preset: ReturnType<typeof presetsFor>[number]): void {
@@ -197,6 +212,8 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     s.dirty = false;
     s.stale = s.result !== null;
     renderAll();
+    // Preset/saved pill click applies and scans immediately.
+    void scan();
   }
 
   function applySavedScreen(screen: SavedScreen): void {
@@ -210,18 +227,110 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     s.dirty = false;
     s.stale = s.result !== null;
     renderAll();
+    // Preset/saved pill click applies and scans immediately.
+    void scan();
   }
 
+  interface PillItem { id: string; label: string; savedScreen?: SavedScreen; preset?: ReturnType<typeof presetsFor>[number] }
+  let pillItems: PillItem[] = [];
+  let hiddenPills: PillItem[] = [];
+
   function renderPresets(): void {
-    presetRow.replaceChildren(...presetsFor(kind).map((preset) =>
+    pillItems = [
+      ...presetsFor(kind).map((preset) => ({ id: preset.id, label: preset.label, preset })),
+      // Saved screens get their own pill, after the presets, before Save.
+      ...saved.filter((x) => x.kind === kind).map((screen) => ({ id: `saved:${screen.name}`, label: screen.name, savedScreen: screen })),
+    ];
+    presetPills.replaceChildren(...pillItems.map((item) =>
       h('button', {
-        class: `scr-preset-pill${state().presetId === preset.id ? ' active' : ''}`,
+        class: `scr-preset-pill${item.savedScreen ? ' scr-saved-pill' : ''}${state().presetId === item.id ? ' active' : ''}`,
         type: 'button',
-        'aria-pressed': String(state().presetId === preset.id),
-        onclick: () => applyPreset(preset),
-      }, preset.label),
+        'aria-pressed': String(state().presetId === item.id),
+        title: item.savedScreen ? `Saved screen "${item.label}"` : item.label,
+        dataset: { pillId: item.id },
+        onclick: () => (item.savedScreen ? applySavedScreen(item.savedScreen) : applyPreset(item.preset!)),
+      }, item.label),
     ));
+    // Row order is always: pills (overflow into More) · More · Save last.
+    presetRow.replaceChildren(presetPills, moreBtn, saveBtn);
+    requestAnimationFrame(layoutPresetRow);
   }
+
+  /** Overflow pills into the More dropdown; Save stays visible last and the
+   * active pill is never overflowed. Narrow (mobile) rows scroll instead. */
+  function layoutPresetRow(): void {
+    if (root.hidden || !presetRow.isConnected) return;
+    const pills = [...presetPills.children] as HTMLElement[];
+    for (const pill of pills) pill.hidden = false;
+    hiddenPills = [];
+    if (window.innerWidth <= 640) {
+      moreBtn.hidden = true;
+      presetPills.querySelector('.scr-preset-pill.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
+    const gap = 6;
+    const widths = pills.map((pill) => pill.offsetWidth);
+    const total = widths.reduce((a, w) => a + w, 0) + gap * Math.max(0, pills.length - 1);
+    const available = presetPills.clientWidth;
+    if (total <= available) { moreBtn.hidden = true; return; }
+    // Reserve room for the More button itself.
+    const budget = available - (moreBtn.offsetWidth || 72) - gap;
+    let used = 0;
+    const visible = new Set<number>();
+    for (let i = 0; i < pills.length; i++) {
+      const next = used + (visible.size ? gap : 0) + widths[i];
+      if (next > budget) break;
+      used = next;
+      visible.add(i);
+    }
+    // The active pill must stay visible: swap it in for the last visible pill.
+    const activeIndex = pills.findIndex((pill) => pill.classList.contains('active'));
+    if (activeIndex >= 0 && !visible.has(activeIndex)) {
+      const lastVisible = [...visible].pop();
+      if (lastVisible !== undefined) visible.delete(lastVisible);
+      visible.add(activeIndex);
+    }
+    pills.forEach((pill, i) => { pill.hidden = !visible.has(i); });
+    hiddenPills = pillItems.filter((_, i) => !visible.has(i));
+    moreBtn.hidden = hiddenPills.length === 0;
+  }
+  new ResizeObserver(() => layoutPresetRow()).observe(presetRow);
+
+  // More dropdown: the overflowed preset/saved pills.
+  let moreMenu: HTMLElement | null = null;
+  function closeMoreMenu(): void {
+    moreMenu?.remove();
+    moreMenu = null;
+    moreBtn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', onMoreDown, true);
+    document.removeEventListener('keydown', onMoreKey, true);
+  }
+  function onMoreDown(e: PointerEvent): void {
+    if (moreMenu && !moreMenu.contains(e.target as Node) && !moreBtn.contains(e.target as Node)) closeMoreMenu();
+  }
+  function onMoreKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape') closeMoreMenu();
+  }
+  moreBtn.addEventListener('click', () => {
+    if (moreMenu) { closeMoreMenu(); return; }
+    const menu = h('div', { class: 'scr-screen-menu scr-more-menu', role: 'menu', 'aria-label': 'More screens' },
+      ...hiddenPills.map((item) =>
+        h('button', {
+          class: `scr-screen-menu-item${state().presetId === item.id ? ' active' : ''}`,
+          type: 'button', role: 'menuitem',
+          onclick: () => { closeMoreMenu(); if (item.savedScreen) applySavedScreen(item.savedScreen); else applyPreset(item.preset!); },
+        }, item.label),
+      ),
+    );
+    moreMenu = menu;
+    document.body.append(menu);
+    const r = moreBtn.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+    menu.style.bottom = `${Math.max(8, window.innerHeight - r.top + 6)}px`;
+    moreBtn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', onMoreDown, true);
+    document.addEventListener('keydown', onMoreKey, true);
+  });
 
   function persistScreen(name: string): void {
     const s = state();
@@ -910,6 +1019,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       }
       closeFilterMenu();
       closeScreenMenu();
+      closeMoreMenu();
       kind = next;
       if (kind === 'pine') strategies = loadSavedStrategies(opts.storage);
       root.hidden = false;
@@ -925,6 +1035,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       progress.hidden = true;
       closeFilterMenu();
       closeScreenMenu();
+      closeMoreMenu();
       root.hidden = true;
       opts.onVisibilityChange?.(false);
     },

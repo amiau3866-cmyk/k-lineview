@@ -707,17 +707,36 @@
   background: var(--accent); flex-shrink: 0;
 }
 .scr-save-btn {
-  height: 26px; padding: 0 14px; border: 0; border-radius: 999px;
+  height: 28px; padding: 0 14px; border: 0; border-radius: 999px;
+  margin-left: auto;
   background: var(--text); color: var(--bg); font: inherit; font-size: 12px;
   font-weight: 650; cursor: pointer; flex-shrink: 0;
 }
-.scr-save-btn:hover { opacity: 0.85; }
-.scr-save-btn[hidden] { display: none; }
+.scr-save-btn:hover:not(:disabled) { opacity: 0.85; }
+.scr-save-btn:disabled { opacity: 0.35; cursor: default; }
 .scr-presets {
   display: flex; align-items: center; gap: 6px;
-  padding: 6px 12px 0; overflow-x: auto; scrollbar-width: none; flex-shrink: 0;
+  padding: 6px 12px 0; flex-shrink: 0; min-width: 0;
 }
-.scr-presets::-webkit-scrollbar { display: none; }
+.scr-preset-pills {
+  display: flex; align-items: center; gap: 6px;
+  flex: 1 1 auto; min-width: 0; overflow: hidden;
+}
+.scr-preset-pill[hidden], .scr-more-btn[hidden] { display: none; }
+.scr-more-btn { flex-shrink: 0; }
+.scr-saved-pill { font-weight: 600; }
+.scr-saved-pill::before {
+  content: ''; display: inline-block; width: 6px; height: 6px;
+  margin-right: 6px; border-radius: 50%; background: var(--accent);
+  vertical-align: 1px;
+}
+.scr-saved-pill.active::before { background: var(--bg); }
+@media (max-width: 640px) {
+  /* Mobile: pills scroll horizontally, Save stays pinned last. */
+  .scr-preset-pills { overflow-x: auto; scrollbar-width: none; }
+  .scr-preset-pills::-webkit-scrollbar { display: none; }
+  .scr-more-btn { display: none; }
+}
 .scr-preset-pill {
   height: 28px; padding: 0 12px; flex-shrink: 0;
   border: 1px solid var(--border); border-radius: 999px;
