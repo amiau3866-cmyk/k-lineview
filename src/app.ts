@@ -281,7 +281,7 @@ export class App {
     const screenerBtn = h(
       'button',
       { class: 'tb-btn', title: 'Screener: Stock, Crypto or Pine', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
-      h('span', { html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"/></svg>' }),
+      h('span', { html: ICONS.radar }),
       h('span', { class: 'tb-label' }, 'Screener'),
       h('span', { 'aria-hidden': 'true' }, '▾'),
     );
