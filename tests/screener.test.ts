@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   PRESETS,
   closedBars,
+  dailyTechnicals,
   defaultFilters,
   loadSavedScreens,
   passesMarketFilters,
   passesSecurityFilters,
+  presetsFor,
   rowFromCandles,
   runScan,
   saveSavedScreens,
@@ -285,6 +287,43 @@ if ta.crossunder(close, basis)
       binance.fetchCandles = originalFetch;
       binance.listSymbols = originalList;
     }
+  });
+
+  it('VOL POWER preset carries the exact TradingView filters', () => {
+    const preset = presetsFor('stock').find((x) => x.id === 'vol-power');
+    expect(preset?.label).toBe('VOL POWER');
+    expect(preset?.apply).toMatchObject({
+      watchlistOnly: false, exchanges: ['yahoo-bursa'],
+      priceMin: 0.3, changeMin: 3, volumeMin: 500_000,
+      avgVolume30Min: 1_000_000, rsiMin: 50, rsiMax: 72,
+      ema20BelowEma8: true, strictMins: true, dailyLive: true,
+    });
+    expect(presetsFor('crypto').some((x) => x.id === 'vol-power')).toBe(false);
+  });
+
+  it('daily technicals: avg volume 30D, RSI and EMA', () => {
+    const bars = Array.from({ length: 60 }, (_, i) => candle(i * 86_400_000, 100 + i, 2_000_000));
+    const tech = dailyTechnicals(bars);
+    expect(tech.avgVolume30).toBe(2_000_000);
+    expect(tech.relVolume).toBe(1);
+    expect(tech.rsi14).toBe(100);
+    expect(tech.ema8).toBeGreaterThan(tech.ema20!);
+  });
+
+  it('strict VOL POWER minimums reject equal change/volume/avg volume', () => {
+    const f = { ...defaultFilters(), ...presetsFor('stock').find((x) => x.id === 'vol-power')!.apply };
+    const row = {
+      source: fakeSource('yahoo-bursa', [], []), meta: meta('5238.KL'),
+      price: 0.47, change: 3.3, volume: 6_490_000, volRatio: 0.78,
+      avgVolume30: 8_320_000, relVolume: 0.78, rsi14: 52, ema8: 0.462, ema20: 0.461,
+      barTime: 0,
+    };
+    expect(passesMarketFilters(row, f)).toBe(true);
+    expect(passesMarketFilters({ ...row, change: 3 }, f)).toBe(false);
+    expect(passesMarketFilters({ ...row, volume: 500_000 }, f)).toBe(false);
+    expect(passesMarketFilters({ ...row, avgVolume30: 1_000_000 }, f)).toBe(false);
+    expect(passesMarketFilters({ ...row, rsi14: 72 }, f)).toBe(true);
+    expect(passesMarketFilters({ ...row, ema20: 0.463 }, f)).toBe(false);
   });
 
   it('saved pine screens keep the strategy id', () => {

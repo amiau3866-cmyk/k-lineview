@@ -54,6 +54,10 @@ interface KindState {
   filters: ScreenerFilters;
   sort: SortState;
   presetId: string;
+  /** TradingView-style screen title; a preset label or a saved screen name. */
+  screenName: string;
+  /** Setup changed since the named preset/saved screen was applied. */
+  dirty: boolean;
   result: ScanResult | null;
   stale: boolean;
   scannedOnce: boolean;
@@ -79,7 +83,7 @@ function compactVolume(v: number): string {
 }
 
 export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
-  const blank = (): KindState => ({ filters: defaultFilters(), sort: { key: 'symbol', dir: 1 }, presetId: 'all', result: null, stale: false, scannedOnce: false, strategyId: '' });
+  const blank = (): KindState => ({ filters: defaultFilters(), sort: { key: 'symbol', dir: 1 }, presetId: 'all', screenName: 'All', dirty: false, result: null, stale: false, scannedOnce: false, strategyId: '' });
   const states: Record<ScreenerKind, KindState> = {
     stock: blank(),
     crypto: blank(),
@@ -88,6 +92,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       filters: { ...defaultFilters(), signal: 'all' },
       sort: { key: 'signalTime', dir: -1 },
       presetId: 'signal-all',
+      screenName: 'Signal All',
     },
   };
   let strategies: SavedStrategy[] = loadSavedStrategies(opts.storage);
@@ -112,7 +117,12 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
   const status = h('span', { class: 'scr-status muted', 'aria-live': 'polite' });
   const scanBtn = h('button', { class: 'btn btn-primary scr-scan', type: 'button' }, 'Scan') as HTMLButtonElement;
   const closeBtn = h('button', { class: 'icon-btn scr-close', title: 'Close screener', 'aria-label': 'Close screener', html: ICONS.close });
-  const presetRow = h('div', { class: 'scr-chips', role: 'group', 'aria-label': 'Preset screens' });
+  const presetRow = h('div', { class: 'scr-presets', role: 'group', 'aria-label': 'Preset screens' });
+  const screenNameBtn = h('button', {
+    class: 'scr-screen-name', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    title: 'Saved screens',
+  }) as HTMLButtonElement;
+  const saveBtn = h('button', { class: 'scr-save-btn', type: 'button', hidden: true }, 'Save') as HTMLButtonElement;
   const watchSelect = h('select', { class: 'scr-select', 'aria-label': 'Watchlist filter', title: 'Watchlist filter' },
     h('option', { value: 'watchlist' }, 'Watchlist'),
     h('option', { value: 'all' }, 'All symbols'),
@@ -128,13 +138,22 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     { class: 'screener-panel', hidden: true, 'aria-label': 'Screener' },
     resize,
     h('header', { class: 'scr-head' }, title, switcher, tfLabel, h('span', { class: 'spacer' }), status, scanBtn, closeBtn),
-    h('div', { class: 'scr-tools' }, presetRow, h('span', { class: 'scr-tools-sep' }), strategySelect, watchSelect, filterChips, addFilterBtn),
+    h('div', { class: 'scr-name-row' }, screenNameBtn, saveBtn),
+    presetRow,
+    h('div', { class: 'scr-tools' }, strategySelect, watchSelect, filterChips, addFilterBtn),
     progress,
     body,
   );
   root.style.height = `${Math.min(340, Math.max(200, Math.floor(window.innerHeight * 0.45)))}px`;
 
   const state = () => states[kind];
+  /** Changing setup mid-scan abandons that scan so Scan can run the new setup. */
+  function abandonScan(): void {
+    if (!scanning) return;
+    scanSeq += 1;
+    scanning = false;
+    progress.hidden = true;
+  }
 
   // ------------------------------------------------------------------ rendering
 
@@ -144,7 +163,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       switchBtns[k].classList.toggle('active', k === kind);
       switchBtns[k].setAttribute('aria-pressed', String(k === kind));
     }
-    tfLabel.textContent = `Timeframe: ${getTimeframe(opts.timeframe())?.label ?? opts.timeframe()} (chart)`;
+    tfLabel.textContent = state().filters.dailyLive ? 'Timeframe: 1D (daily)' : `Timeframe: ${getTimeframe(opts.timeframe())?.label ?? opts.timeframe()} (chart)`;
     watchSelect.value = state().filters.watchlistOnly ? 'watchlist' : 'all';
     strategySelect.hidden = kind !== 'pine';
     if (kind === 'pine') {
@@ -159,56 +178,52 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     }
     scanBtn.disabled = scanning || (kind === 'pine' && strategies.length === 0);
     scanBtn.textContent = scanning ? 'Scanning…' : 'Scan';
+    screenNameBtn.replaceChildren(
+      h('span', { class: 'scr-screen-name-text' }, state().screenName),
+      state().dirty ? h('span', { class: 'scr-unsaved-dot', title: 'Unsaved changes', 'aria-label': 'Unsaved changes' }) : h('span', { hidden: true }),
+      h('span', { class: 'scr-screen-chevron', 'aria-hidden': 'true' }, '⌄'),
+    );
+    screenNameBtn.title = state().dirty ? `${state().screenName} — unsaved changes` : 'Saved screens';
+    saveBtn.hidden = !state().dirty;
+  }
+
+  function applyPreset(preset: ReturnType<typeof presetsFor>[number]): void {
+    abandonScan();
+    const s = state();
+    s.filters = { ...defaultFilters(), ...preset.apply };
+    s.sort = { ...preset.sort };
+    s.presetId = preset.id;
+    s.screenName = preset.label;
+    s.dirty = false;
+    s.stale = s.result !== null;
+    renderAll();
+  }
+
+  function applySavedScreen(screen: SavedScreen): void {
+    abandonScan();
+    const s = state();
+    s.filters = { ...screen.filters, exchanges: [...screen.filters.exchanges], marketTypes: [...screen.filters.marketTypes] };
+    s.sort = { ...screen.sort };
+    if (screen.strategyId) s.strategyId = screen.strategyId;
+    s.presetId = `saved:${screen.name}`;
+    s.screenName = screen.name;
+    s.dirty = false;
+    s.stale = s.result !== null;
+    renderAll();
   }
 
   function renderPresets(): void {
-    const chips: HTMLElement[] = presetsFor(kind).map((preset) =>
+    presetRow.replaceChildren(...presetsFor(kind).map((preset) =>
       h('button', {
-        class: `scr-chip${state().presetId === preset.id ? ' active' : ''}`,
+        class: `scr-preset-pill${state().presetId === preset.id ? ' active' : ''}`,
         type: 'button',
-        onclick: () => {
-          const s = state();
-          s.filters = { ...s.filters, ...preset.apply };
-          s.sort = { ...preset.sort };
-          s.presetId = preset.id;
-          s.stale = s.result !== null;
-          renderAll();
-        },
+        'aria-pressed': String(state().presetId === preset.id),
+        onclick: () => applyPreset(preset),
       }, preset.label),
-    );
-    for (const screen of saved.filter((s) => s.kind === kind)) {
-      chips.push(
-        h('span', { class: `scr-chip scr-saved${state().presetId === `saved:${screen.name}` ? ' active' : ''}` },
-          h('button', {
-            class: 'scr-saved-name', type: 'button', title: `Saved screen: ${screen.name}`,
-            onclick: () => {
-              const s = state();
-              s.filters = { ...screen.filters, exchanges: [...screen.filters.exchanges], marketTypes: [...screen.filters.marketTypes] };
-              s.sort = { ...screen.sort };
-              if (screen.strategyId) s.strategyId = screen.strategyId;
-              s.presetId = `saved:${screen.name}`;
-              s.stale = s.result !== null;
-              renderAll();
-            },
-          }, screen.name),
-          h('button', {
-            class: 'scr-chip-x', type: 'button', 'aria-label': `Delete saved screen ${screen.name}`, title: 'Delete saved screen',
-            onclick: () => {
-              saved = saved.filter((s) => !(s.kind === kind && s.name === screen.name));
-              saveSavedScreens(opts.storage, saved);
-              renderPresets();
-            },
-          }, '×'),
-        ),
-      );
-    }
-    chips.push(h('button', { class: 'scr-chip scr-save', type: 'button', title: 'Save current filters as a screen', onclick: saveCurrent }, 'Save screen'));
-    presetRow.replaceChildren(...chips);
+    ));
   }
 
-  function saveCurrent(): void {
-    const name = window.prompt('Save screen as')?.trim();
-    if (!name) return;
+  function persistScreen(name: string): void {
     const s = state();
     const screen: SavedScreen = {
       name: name.slice(0, 40),
@@ -220,11 +235,88 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     saved = [...saved.filter((x) => !(x.kind === kind && x.name === screen.name)), screen];
     saveSavedScreens(opts.storage, saved);
     s.presetId = `saved:${screen.name}`;
-    renderPresets();
+    s.screenName = screen.name;
+    s.dirty = false;
+    renderAll();
     opts.toast(`Saved screen "${screen.name}"`);
   }
 
-  type FilterField = 'watchlist' | 'exchange' | 'marketType' | 'quote' | 'base' | 'price' | 'change' | 'volume' | 'volRatio' | 'signal' | 'position';
+  function saveCurrent(): void {
+    const s = state();
+    // Save updates the named saved screen in place; a preset/custom setup
+    // needs a name first (Save as).
+    if (saved.some((x) => x.kind === kind && x.name === s.screenName)) {
+      persistScreen(s.screenName);
+      return;
+    }
+    saveAs();
+  }
+
+  function saveAs(): void {
+    const name = window.prompt('Save screen as', state().dirty ? '' : state().screenName)?.trim();
+    if (name) persistScreen(name);
+  }
+  saveBtn.addEventListener('click', saveCurrent);
+
+  // Screen-name menu: Save / Save as / My screens / Default screens,
+  // TradingView title-dropdown style.
+  let screenMenu: HTMLElement | null = null;
+  function closeScreenMenu(): void {
+    screenMenu?.remove();
+    screenMenu = null;
+    screenNameBtn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', onScreenMenuDown, true);
+    document.removeEventListener('keydown', onScreenMenuKey, true);
+  }
+  function onScreenMenuDown(e: PointerEvent): void {
+    if (screenMenu && !screenMenu.contains(e.target as Node) && !screenNameBtn.contains(e.target as Node)) closeScreenMenu();
+  }
+  function onScreenMenuKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape') closeScreenMenu();
+  }
+  function openScreenMenu(): void {
+    if (screenMenu) { closeScreenMenu(); return; }
+    closeFilterMenu();
+    const item = (label: string, onclick: () => void, extra = '') =>
+      h('button', { class: `scr-screen-menu-item ${extra}`, type: 'button', role: 'menuitem', onclick: () => { closeScreenMenu(); onclick(); } }, label);
+    const mine = saved.filter((x) => x.kind === kind);
+    const menu = h('div', { class: 'scr-screen-menu', role: 'menu', 'aria-label': 'Saved screens' },
+      item('Save screen', saveCurrent),
+      item('Save screen as…', saveAs),
+      h('div', { class: 'scr-screen-menu-head' }, 'My screens'),
+      ...(mine.length
+        ? mine.map((screen) => h('div', { class: 'scr-screen-menu-row' },
+            h('button', {
+              class: `scr-screen-menu-item${state().presetId === `saved:${screen.name}` ? ' active' : ''}`,
+              type: 'button', role: 'menuitem', onclick: () => { closeScreenMenu(); applySavedScreen(screen); },
+            }, screen.name),
+            h('button', {
+              class: 'scr-chip-x', type: 'button', 'aria-label': `Delete saved screen ${screen.name}`, title: 'Delete saved screen',
+              onclick: () => {
+                saved = saved.filter((x) => !(x.kind === kind && x.name === screen.name));
+                saveSavedScreens(opts.storage, saved);
+                if (state().presetId === `saved:${screen.name}`) state().dirty = true;
+                closeScreenMenu();
+                renderAll();
+              },
+            }, '×'),
+          ))
+        : [h('p', { class: 'scr-screen-menu-empty muted' }, 'No saved screens yet.')]),
+      h('div', { class: 'scr-screen-menu-head' }, 'Default screens'),
+      ...presetsFor(kind).map((preset) => item(preset.label, () => applyPreset(preset), state().presetId === preset.id ? 'active' : '')),
+    );
+    screenMenu = menu;
+    document.body.append(menu);
+    const r = screenNameBtn.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+    menu.style.bottom = `${Math.max(8, window.innerHeight - r.top + 6)}px`;
+    screenNameBtn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', onScreenMenuDown, true);
+    document.addEventListener('keydown', onScreenMenuKey, true);
+  }
+  screenNameBtn.addEventListener('click', openScreenMenu);
+
+  type FilterField = 'watchlist' | 'exchange' | 'marketType' | 'quote' | 'base' | 'price' | 'change' | 'volume' | 'volRatio' | 'avgVolume30' | 'rsi' | 'ema' | 'signal' | 'position';
   interface Chip { label: string; field: FilterField; clear: () => void }
   function activeChips(): Chip[] {
     const f = state().filters;
@@ -240,15 +332,19 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     if (f.base) chips.push({ label: `Base ${f.base}`, field: 'base', clear: () => { f.base = ''; } });
     if (f.signal) chips.push({ label: f.signal === 'all' ? 'Signal All' : `Signal ${f.signal === 'long' ? 'Long' : 'Short'}`, field: 'signal', clear: () => { f.signal = ''; } });
     if (f.position) chips.push({ label: f.position === 'any' ? 'Position' : `Position ${f.position[0].toUpperCase()}${f.position.slice(1)}`, field: 'position', clear: () => { f.position = ''; } });
-    const numeric: Array<[keyof ScreenerFilters, string, FilterField]> = [
-      ['priceMin', 'Price ≥', 'price'], ['priceMax', 'Price ≤', 'price'],
-      ['changeMin', 'Chg % ≥', 'change'], ['changeMax', 'Chg % ≤', 'change'],
-      ['volumeMin', 'Volume ≥', 'volume'], ['volRatioMin', 'Vol × avg ≥', 'volRatio'],
-    ];
-    for (const [key, label, field] of numeric) {
-      const v = f[key] as number | null;
-      if (v !== null) chips.push({ label: `${label} ${v}`, field, clear: () => { (f[key] as number | null) = null; } });
-    }
+    const gt = f.strictMins ? '>' : '≥';
+    if (f.priceMin !== null) chips.push({ label: `Price ≥ ${f.priceMin}${kind === 'stock' ? ' MYR' : ''}`, field: 'price', clear: () => { f.priceMin = null; } });
+    if (f.priceMax !== null) chips.push({ label: `Price ≤ ${f.priceMax}`, field: 'price', clear: () => { f.priceMax = null; } });
+    if (f.changeMin !== null) chips.push({ label: `Chg ${gt} ${f.changeMin}%`, field: 'change', clear: () => { f.changeMin = null; } });
+    if (f.changeMax !== null) chips.push({ label: `Chg ≤ ${f.changeMax}%`, field: 'change', clear: () => { f.changeMax = null; } });
+    if (f.volumeMin !== null) chips.push({ label: `Vol ${gt} ${compactVolume(f.volumeMin)}`, field: 'volume', clear: () => { f.volumeMin = null; } });
+    if (f.volRatioMin !== null) chips.push({ label: `Vol × avg ≥ ${f.volRatioMin}`, field: 'volRatio', clear: () => { f.volRatioMin = null; } });
+    if (f.avgVolume30Min !== null) chips.push({ label: `Avg vol, 30D ${gt} ${compactVolume(f.avgVolume30Min)}`, field: 'avgVolume30', clear: () => { f.avgVolume30Min = null; } });
+    if (f.rsiMin !== null || f.rsiMax !== null) chips.push({
+      label: `RSI, 14 ${f.rsiMin ?? '−∞'} to ${f.rsiMax ?? '∞'}`, field: 'rsi',
+      clear: () => { f.rsiMin = null; f.rsiMax = null; },
+    });
+    if (f.ema20BelowEma8) chips.push({ label: 'EMA, 20 < EMA, 8', field: 'ema', clear: () => { f.ema20BelowEma8 = false; } });
     return chips;
   }
 
@@ -265,6 +361,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
             onclick: () => {
               chip.clear();
               state().presetId = 'custom';
+    state().dirty = true;
               state().stale = state().result !== null;
               renderAll();
             },
@@ -309,8 +406,14 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
           { key: 'exchange', label: 'Exchange' },
           { key: 'price', label: 'Price', numeric: true },
           { key: 'change', label: `Chg % ${tf}`, numeric: true },
-          { key: 'volume', label: 'Volume', numeric: true },
+          { key: 'volume', label: 'Vol', numeric: true },
           { key: 'volRatio', label: 'Vol × avg', numeric: true },
+          ...(kind === 'stock' ? [
+            { key: 'avgVolume30' as const, label: 'Avg vol, 30D', numeric: true },
+            { key: 'rsi' as const, label: 'RSI, 14', numeric: true },
+            { key: 'ema8' as const, label: 'EMA, 8', numeric: true },
+            { key: 'ema20' as const, label: 'EMA, 20', numeric: true },
+          ] : []),
         ];
     const head = h('tr', {}, ...columns.map((col) => {
       const active = s.sort.key === col.key;
@@ -320,7 +423,9 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
           title: `Sort by ${col.label}`,
           onclick: () => {
             s.sort = active ? { key: col.key, dir: s.sort.dir === 1 ? -1 : 1 } : { key: col.key, dir: col.numeric ? -1 : 1 };
+            s.dirty = true;
             if (s.result) s.result = { ...s.result, rows: sortRows(s.result.rows, s.sort) };
+            renderHead();
             renderBody();
           },
         }, col.label + (active ? (s.sort.dir === 1 ? ' ↑' : ' ↓') : '')),
@@ -348,6 +453,12 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
         h('td', { class: `num ${row.change >= 0 ? 'up' : 'down'}` }, `${row.change >= 0 ? '+' : ''}${row.change.toFixed(2)}%`),
         h('td', { class: 'num' }, compactVolume(row.volume)),
         h('td', { class: 'num' }, row.volRatio === null ? '—' : `${row.volRatio.toFixed(2)}×`),
+        ...(kind === 'stock' ? [
+          h('td', { class: 'num' }, row.avgVolume30 == null ? '—' : compactVolume(row.avgVolume30)),
+          h('td', { class: 'num' }, row.rsi14 == null ? '—' : row.rsi14.toFixed(1)),
+          h('td', { class: 'num' }, row.ema8 == null ? '—' : row.ema8.toFixed(3)),
+          h('td', { class: 'num' }, row.ema20 == null ? '—' : row.ema20.toFixed(3)),
+        ] : []),
         ...(kind === 'pine' ? [h('td', { class: 'scr-signal-time' }, row.signalTime
           ? new Date(row.signalTime).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
           : '—')] : []),
@@ -362,8 +473,12 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       notes.push(h('p', { class: 'scr-note muted' },
         `No ${kind === 'pine' ? '' : `${kind} `}symbols in your Kandle watchlist — showing All symbols. Add symbols to the watchlist to scan only those.`));
     }
+    if (result.universeNote) notes.push(h('p', { class: 'scr-note muted' }, result.universeNote));
     if (kind === 'stock') {
-      notes.push(h('p', { class: 'scr-note muted' }, 'Stock universe: Kandle popular list + your watchlist rows. Yahoo Bursa data is delayed.'));
+      notes.push(h('p', { class: 'scr-note muted' },
+        state().filters.dailyLive
+          ? 'Daily (1D) semantics: today\'s delayed Yahoo daily bar vs previous close; Avg vol 30D includes today; RSI(14) Wilder; EMA seeded SMA. Yahoo Bursa delayed, not live.'
+          : 'Stock universe: Bursa roster when All symbols, else your watchlist. Yahoo Bursa data is delayed.'));
     }
     if (kind === 'pine') {
       const title = strategies.find((x) => x.record.id === state().strategyId)?.title ?? 'Strategy';
@@ -433,11 +548,13 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
   scanBtn.addEventListener('click', () => void scan());
   watchSelect.addEventListener('change', () => {
     state().filters.watchlistOnly = watchSelect.value === 'watchlist';
+    state().dirty = true;
     state().stale = state().result !== null;
     renderAll();
   });
   strategySelect.addEventListener('change', () => {
     state().strategyId = strategySelect.value;
+    state().dirty = true;
     state().stale = state().result !== null;
     renderAll();
   });
@@ -456,7 +573,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     search: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>',
   };
 
-  type FilterCategory = 'security' | 'market' | 'strategy';
+  type FilterCategory = 'security' | 'market' | 'technicals' | 'strategy';
   interface FilterFieldDef { id: FilterField; label: string; category: FilterCategory }
   const FILTER_FIELDS: readonly FilterFieldDef[] = [
     { id: 'watchlist', label: 'Watchlist', category: 'security' },
@@ -468,17 +585,21 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     { id: 'change', label: 'Change %', category: 'market' },
     { id: 'volume', label: 'Volume', category: 'market' },
     { id: 'volRatio', label: 'Volume vs average', category: 'market' },
+    { id: 'avgVolume30', label: 'Average volume, 30D', category: 'technicals' },
+    { id: 'rsi', label: 'RSI, 14', category: 'technicals' },
+    { id: 'ema', label: 'EMA, 20 < EMA, 8', category: 'technicals' },
     { id: 'signal', label: 'Signal', category: 'strategy' },
     { id: 'position', label: 'Position', category: 'strategy' },
   ];
   const visibleFields = (): readonly FilterFieldDef[] =>
-    kind === 'pine' ? FILTER_FIELDS : FILTER_FIELDS.filter((x) => x.category !== 'strategy');
+    FILTER_FIELDS.filter((x) => (kind === 'pine' || x.category !== 'strategy') && (kind === 'stock' || x.category !== 'technicals'));
   const FILTER_CATEGORIES = [
     { id: 'security' as const, label: 'Security info', icon: FILTER_ICONS.security },
     { id: 'market' as const, label: 'Market data', icon: FILTER_ICONS.market },
+    { id: 'technicals' as const, label: 'Technicals', icon: FILTER_ICONS.strategy },
     { id: 'strategy' as const, label: 'Strategy', icon: FILTER_ICONS.strategy },
   ];
-  const visibleCategories = () => FILTER_CATEGORIES.filter((c) => kind === 'pine' || c.id !== 'strategy');
+  const visibleCategories = () => FILTER_CATEGORIES.filter((c) => (kind === 'pine' || c.id !== 'strategy') && (kind === 'stock' || c.id !== 'technicals'));
 
   let filterMenu: HTMLElement | null = null;
   let filterNav: { category: FilterCategory | null; field: FilterField | null; query: string } = { category: null, field: null, query: '' };
@@ -511,6 +632,9 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       case 'change': return f.changeMin !== null || f.changeMax !== null;
       case 'volume': return f.volumeMin !== null;
       case 'volRatio': return f.volRatioMin !== null;
+      case 'avgVolume30': return f.avgVolume30Min !== null;
+      case 'rsi': return f.rsiMin !== null || f.rsiMax !== null;
+      case 'ema': return f.ema20BelowEma8;
       case 'signal': return f.signal !== '';
       case 'position': return f.position !== '';
     }
@@ -527,13 +651,18 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     if (id === 'change') { f.changeMin = null; f.changeMax = null; }
     if (id === 'volume') f.volumeMin = null;
     if (id === 'volRatio') f.volRatioMin = null;
+    if (id === 'avgVolume30') f.avgVolume30Min = null;
+    if (id === 'rsi') { f.rsiMin = null; f.rsiMax = null; }
+    if (id === 'ema') f.ema20BelowEma8 = false;
     if (id === 'signal') f.signal = '';
     if (id === 'position') f.position = '';
   }
 
   /** Live-apply a filter edit: chips/head update, results go stale, popover stays. */
   function applyFilterEdit(): void {
+    abandonScan();
     state().presetId = 'custom';
+    state().dirty = true;
     state().stale = state().result !== null;
     renderHead();
     renderPresets();
@@ -650,7 +779,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
           radioRow('Position Flat', f.position === 'flat', () => { f.position = 'flat'; }),
         ];
       }
-      const numeric = (label: string, key: 'priceMin' | 'priceMax' | 'changeMin' | 'changeMax' | 'volumeMin' | 'volRatioMin') => {
+      const numeric = (label: string, key: 'priceMin' | 'priceMax' | 'changeMin' | 'changeMax' | 'volumeMin' | 'volRatioMin' | 'avgVolume30Min' | 'rsiMin' | 'rsiMax') => {
         const input = h('input', {
           class: 'scr-input scr-input-wide', type: 'number', step: 'any',
           value: f[key] === null ? '' : String(f[key]), placeholder: 'Any', 'aria-label': label,
@@ -664,6 +793,12 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       if (id === 'price') return [numeric('Above or equal', 'priceMin'), numeric('Below or equal', 'priceMax')];
       if (id === 'change') return [numeric('Above or equal (%)', 'changeMin'), numeric('Below or equal (%)', 'changeMax')];
       if (id === 'volume') return [numeric('Above or equal', 'volumeMin')];
+      if (id === 'avgVolume30') return [numeric('Above (30-session average, daily)', 'avgVolume30Min')];
+      if (id === 'rsi') return [numeric('From', 'rsiMin'), numeric('To', 'rsiMax')];
+      if (id === 'ema') return [
+        checkboxRow('EMA, 20 below EMA, 8 (daily)', f.ema20BelowEma8, (on) => { f.ema20BelowEma8 = on; f.dailyLive = on || f.dailyLive; }),
+        h('p', { class: 'scr-filter-note muted' }, 'Daily closes, EMA seeded with SMA like TradingView.'),
+      ];
       return [numeric('Above or equal (× 20-bar average)', 'volRatioMin')];
     };
 
@@ -721,6 +856,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
             const keepWatchlist = state().filters.watchlistOnly;
             state().filters = { ...defaultFilters(), watchlistOnly: keepWatchlist };
             state().presetId = 'custom';
+    state().dirty = true;
             state().stale = state().result !== null;
             renderAll();
             render();
@@ -773,6 +909,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
         progress.hidden = true;
       }
       closeFilterMenu();
+      closeScreenMenu();
       kind = next;
       if (kind === 'pine') strategies = loadSavedStrategies(opts.storage);
       root.hidden = false;
@@ -787,6 +924,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       scanning = false;
       progress.hidden = true;
       closeFilterMenu();
+      closeScreenMenu();
       root.hidden = true;
       opts.onVisibilityChange?.(false);
     },

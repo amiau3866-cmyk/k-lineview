@@ -58,6 +58,31 @@ function upstreamUrl(url) {
   return null;
 }
 
+function stripTags(html) {
+  return html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** KLSE Screener quote table -> compact Bursa roster JSON. Volume lots -> shares. */
+function parseBursaRoster(page) {
+  const rows = [];
+  for (const row of page.match(/<tr[\s\S]*?<\/tr>/g) || []) {
+    const cells = [...row.matchAll(/<td[\s\S]*?<\/td>/g)].map((m) => stripTags(m[0]));
+    if (cells.length < 16 || !/^\d{4}$/.test(cells[1])) continue;
+    const price = Number(cells[3].replace(/,/g, ''));
+    const changePct = Number(cells[5].replace('%', ''));
+    const volume = Number(cells[7].replace(/,/g, '')) * 100;
+    if (!Number.isFinite(price)) continue;
+    rows.push({
+      name: cells[0].replace(/\[s\]/g, '').trim(),
+      code: cells[1],
+      price,
+      changePct: Number.isFinite(changePct) ? changePct : 0,
+      volume: Number.isFinite(volume) ? volume : 0,
+    });
+  }
+  return rows;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin');
@@ -69,6 +94,28 @@ export default {
     }
     if (request.method !== 'GET') return json({ error: 'GET only' }, 405, origin);
     if (new URL(request.url).pathname === '/healthz') return json({ ok: true, service: 'tukang-yahoo-proxy' }, 200, origin);
+    if (new URL(request.url).pathname === '/bursa-roster') {
+      const cache = caches.default;
+      const cacheKey = new Request('https://tukang-yahoo-proxy.pages.dev/bursa-roster');
+      const hit = await cache.match(cacheKey);
+      if (hit) {
+        const res = new Response(hit.body, hit);
+        for (const [k, v] of Object.entries(corsHeaders(origin))) res.headers.set(k, v);
+        return res;
+      }
+      let upstream = null;
+      try {
+        upstream = await fetch('https://www.klsescreener.com/v2/screener/quote_results', {
+          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', Accept: 'text/html' },
+        });
+      } catch { upstream = null; }
+      if (!upstream || !upstream.ok) return json({ error: 'Bursa roster unreachable' }, 502, origin);
+      const rows = parseBursaRoster(await upstream.text());
+      if (rows.length < 500) return json({ error: 'Bursa roster parse too small' }, 502, origin);
+      const res = json({ rows, fetchedAt: Date.now() }, 200, origin, { 'Cache-Control': 'public, max-age=300' });
+      ctx.waitUntil(cache.put(cacheKey, res.clone()));
+      return res;
+    }
     const target = upstreamUrl(new URL(request.url));
     if (!target) return json({ error: 'Path not allowed: Bursa Yahoo chart/search only' }, 403, origin);
 

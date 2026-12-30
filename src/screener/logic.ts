@@ -15,6 +15,7 @@ import { compileScript, type RequestFeeds, type ResolvedRequest } from '../scrip
 import { sanitizeScripts, type ScriptRecord } from '../script/persist';
 import { periodOf, requestKey } from '../script/security';
 import { APP } from '../config';
+import { YAHOO_PROXY } from '../data/yahoo';
 
 export type ScreenerKind = 'stock' | 'crypto' | 'pine';
 
@@ -60,6 +61,16 @@ export interface ScreenerFilters {
   volumeMin: number | null;
   /** Last bar volume divided by the average of the previous 20 bars. */
   volRatioMin: number | null;
+  /** Daily technicals (VOL POWER): average daily volume over the last 30 sessions. */
+  avgVolume30Min: number | null;
+  rsiMin: number | null;
+  rsiMax: number | null;
+  /** EMA(20) below EMA(8) on daily closes. */
+  ema20BelowEma8: boolean;
+  /** Strict > for change/volume/avg-volume minimums (TradingView VOL POWER chips). */
+  strictMins: boolean;
+  /** Read daily bars including today's delayed bar instead of chart timeframe closed bars. */
+  dailyLive: boolean;
   /** Pine only: fresh entry signal on the last closed bar. */
   signal: '' | 'all' | 'long' | 'short';
   /** Pine only: broker position after the last closed bar ('any' = long or short). */
@@ -79,12 +90,18 @@ export function defaultFilters(): ScreenerFilters {
     changeMax: null,
     volumeMin: null,
     volRatioMin: null,
+    avgVolume30Min: null,
+    rsiMin: null,
+    rsiMax: null,
+    ema20BelowEma8: false,
+    strictMins: false,
+    dailyLive: false,
     signal: '',
     position: '',
   };
 }
 
-export type SortKey = 'symbol' | 'exchange' | 'price' | 'change' | 'volume' | 'volRatio' | 'signal' | 'position' | 'signalTime';
+export type SortKey = 'symbol' | 'exchange' | 'price' | 'change' | 'volume' | 'volRatio' | 'avgVolume30' | 'rsi' | 'ema8' | 'ema20' | 'signal' | 'position' | 'signalTime';
 export interface SortState {
   key: SortKey;
   dir: 1 | -1;
@@ -112,8 +129,30 @@ export const PINE_PRESETS: readonly ScreenerPreset[] = [
   { id: 'position', label: 'Position', apply: { signal: '', position: 'any' }, sort: { key: 'symbol', dir: 1 } },
 ];
 
+export const STOCK_PRESETS: readonly ScreenerPreset[] = [
+  ...PRESETS,
+  {
+    id: 'vol-power',
+    label: 'VOL POWER',
+    apply: {
+      watchlistOnly: false,
+      exchanges: ['yahoo-bursa'],
+      priceMin: 0.3, priceMax: null,
+      changeMin: 3, changeMax: null,
+      volumeMin: 500_000,
+      volRatioMin: null,
+      avgVolume30Min: 1_000_000,
+      rsiMin: 50, rsiMax: 72,
+      ema20BelowEma8: true,
+      strictMins: true,
+      dailyLive: true,
+    },
+    sort: { key: 'volume', dir: -1 },
+  },
+];
+
 export function presetsFor(kind: ScreenerKind): readonly ScreenerPreset[] {
-  return kind === 'pine' ? PINE_PRESETS : PRESETS;
+  return kind === 'pine' ? PINE_PRESETS : kind === 'stock' ? STOCK_PRESETS : PRESETS;
 }
 
 /** A named filter set the user saved, kept in this browser only. */
@@ -149,6 +188,12 @@ export function sanitizeFilters(raw: unknown): ScreenerFilters {
   f.changeMax = numOrNull(r.changeMax);
   f.volumeMin = numOrNull(r.volumeMin);
   f.volRatioMin = numOrNull(r.volRatioMin);
+  f.avgVolume30Min = numOrNull(r.avgVolume30Min);
+  f.rsiMin = numOrNull(r.rsiMin);
+  f.rsiMax = numOrNull(r.rsiMax);
+  f.ema20BelowEma8 = r.ema20BelowEma8 === true;
+  f.strictMins = r.strictMins === true;
+  f.dailyLive = r.dailyLive === true;
   f.signal = r.signal === 'all' || r.signal === 'long' || r.signal === 'short' ? r.signal : '';
   f.position = r.position === 'any' || r.position === 'long' || r.position === 'short' || r.position === 'flat' ? r.position : '';
   return f;
@@ -204,6 +249,12 @@ export interface ScreenerRow extends Candidate {
   change: number;
   volume: number;
   volRatio: number | null;
+  /** Daily technicals, present when enough daily bars were fetched. */
+  avgVolume30?: number | null;
+  relVolume?: number | null;
+  rsi14?: number | null;
+  ema8?: number | null;
+  ema20?: number | null;
   /** Open time of the last closed bar used. */
   barTime: number;
   /** Pine only: fresh entry signal on the last closed bar, or null. */
@@ -230,6 +281,56 @@ export interface ScanResult {
   scannedAt: number;
   /** Watchlist had no rows for this screener, so the scan used All symbols instead. */
   watchlistFallback: boolean;
+  /** Universe actually scanned, e.g. the Bursa roster prefilter. */
+  universeNote?: string;
+}
+
+function emaLast(values: readonly number[], length: number): number | null {
+  if (values.length < length) return null;
+  let ema = values.slice(0, length).reduce((a, b) => a + b, 0) / length;
+  const k = 2 / (length + 1);
+  for (let i = length; i < values.length; i++) ema = values[i] * k + ema * (1 - k);
+  return ema;
+}
+
+function rsiLast(values: readonly number[], length = 14): number | null {
+  if (values.length < length + 1) return null;
+  let gain = 0;
+  let loss = 0;
+  for (let i = 1; i <= length; i++) {
+    const d = values[i] - values[i - 1];
+    if (d > 0) gain += d; else loss -= d;
+  }
+  gain /= length;
+  loss /= length;
+  for (let i = length + 1; i < values.length; i++) {
+    const d = values[i] - values[i - 1];
+    gain = (gain * (length - 1) + Math.max(d, 0)) / length;
+    loss = (loss * (length - 1) + Math.max(-d, 0)) / length;
+  }
+  if (loss === 0) return gain === 0 ? 50 : 100;
+  return 100 - 100 / (1 + gain / loss);
+}
+
+/**
+ * Daily technicals from the bars given (oldest first): 30-session average
+ * volume including the last bar, relative volume against it, Wilder RSI(14)
+ * and EMA(8)/EMA(20) seeded with an SMA, matching TradingView definitions.
+ */
+export function dailyTechnicals(candles: readonly Candle[]): Pick<ScreenerRow, 'avgVolume30' | 'relVolume' | 'rsi14' | 'ema8' | 'ema20'> {
+  const closes = candles.map((c) => c.close);
+  const last30 = candles.slice(-30);
+  const avgVolume30 = last30.length >= 30
+    ? last30.reduce((sum, c) => sum + (c.volume || 0), 0) / 30
+    : null;
+  const volume = candles[candles.length - 1]?.volume || 0;
+  return {
+    avgVolume30,
+    relVolume: avgVolume30 && avgVolume30 > 0 ? volume / avgVolume30 : null,
+    rsi14: rsiLast(closes),
+    ema8: emaLast(closes, 8),
+    ema20: emaLast(closes, 20),
+  };
 }
 
 /** Metrics from closed bars, oldest first. Null when there is not enough data. */
@@ -240,7 +341,9 @@ export function rowFromCandles(candidate: Candidate, candles: readonly Candle[])
   if (!Number.isFinite(last.close) || !prev.close) return null;
   const prior = candles.slice(-21, -1);
   const avg = prior.length > 0 ? prior.reduce((sum, c) => sum + (c.volume || 0), 0) / prior.length : 0;
+  const tech = dailyTechnicals(candles);
   return {
+    ...tech,
     ...candidate,
     price: last.close,
     change: ((last.close - prev.close) / prev.close) * 100,
@@ -267,9 +370,13 @@ export function closedBars(candles: readonly Candle[], timeframe: TimeframeId, n
 export function passesMarketFilters(row: ScreenerRow, f: ScreenerFilters): boolean {
   if (f.priceMin !== null && row.price < f.priceMin) return false;
   if (f.priceMax !== null && row.price > f.priceMax) return false;
-  if (f.changeMin !== null && row.change < f.changeMin) return false;
+  if (f.changeMin !== null && (f.strictMins ? row.change <= f.changeMin : row.change < f.changeMin)) return false;
   if (f.changeMax !== null && row.change > f.changeMax) return false;
-  if (f.volumeMin !== null && row.volume < f.volumeMin) return false;
+  if (f.volumeMin !== null && (f.strictMins ? row.volume <= f.volumeMin : row.volume < f.volumeMin)) return false;
+  if (f.avgVolume30Min !== null && (row.avgVolume30 == null || (f.strictMins ? row.avgVolume30 <= f.avgVolume30Min : row.avgVolume30 < f.avgVolume30Min))) return false;
+  if (f.rsiMin !== null && (row.rsi14 == null || row.rsi14 < f.rsiMin)) return false;
+  if (f.rsiMax !== null && (row.rsi14 == null || row.rsi14 > f.rsiMax)) return false;
+  if (f.ema20BelowEma8 && (row.ema8 == null || row.ema20 == null || !(row.ema20 < row.ema8))) return false;
   if (f.volRatioMin !== null && (row.volRatio === null || row.volRatio < f.volRatioMin)) return false;
   if (f.signal === 'all' && !row.signal) return false;
   if ((f.signal === 'long' || f.signal === 'short') && row.signal !== f.signal) return false;
@@ -298,6 +405,10 @@ export function sortRows(rows: ScreenerRow[], sort: SortState): ScreenerRow[] {
       case 'change': return r.change;
       case 'volume': return r.volume;
       case 'volRatio': return r.volRatio ?? -Infinity;
+      case 'avgVolume30': return r.avgVolume30 ?? -Infinity;
+      case 'rsi': return r.rsi14 ?? -Infinity;
+      case 'ema8': return r.ema8 ?? -Infinity;
+      case 'ema20': return r.ema20 ?? -Infinity;
       case 'signal': return r.signal === 'long' ? 1 : r.signal === 'short' ? -1 : 0;
       case 'position': return r.position === 'long' ? 1 : r.position === 'short' ? -1 : 0;
       case 'signalTime': return r.signalTime ?? -Infinity;
@@ -447,6 +558,26 @@ export interface ScanOptions {
   alive?: () => boolean;
 }
 
+interface BursaRosterRow { name: string; code: string; price: number; changePct: number; volume: number }
+
+/**
+ * Full Bursa roster (name/code/price/change/volume) from the KLSE Screener
+ * table via our Cloudflare proxy, so Stock Screener is not limited to the
+ * Yahoo popular list. Volume in the table is lots; converted to shares.
+ */
+export async function fetchBursaRoster(fetchFn: typeof fetch = (input, init) => fetch(input, init)): Promise<BursaRosterRow[]> {
+  const res = await fetchFn(`${YAHOO_PROXY}/bursa-roster`, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`Bursa roster HTTP ${res.status}`);
+  const json = (await res.json()) as { rows?: unknown };
+  if (!Array.isArray(json.rows)) throw new Error('Bursa roster returned no rows');
+  return json.rows.flatMap((r) => {
+    const row = r as Partial<BursaRosterRow>;
+    return typeof row.code === 'string' && /^\d{4}$/.test(row.code)
+      ? [{ name: String(row.name ?? row.code), code: row.code, price: Number(row.price) || 0, changePct: Number(row.changePct) || 0, volume: Number(row.volume) || 0 }]
+      : [];
+  });
+}
+
 /**
  * Builds the candidate list, fetches ~100 closed bars for at most SCAN_LIMIT symbols
  * with limited concurrency, and returns matching rows plus honest counts and errors.
@@ -459,6 +590,9 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
   const errors: ScanError[] = [];
   let candidates: Candidate[] = [];
   let watchlistFallback = false;
+  let universeNote: string | undefined;
+  const scanTimeframe: TimeframeId = filters.dailyLive ? '1D' : timeframe;
+  const scanCap = filters.dailyLive && kind === 'stock' ? 100 : SCAN_LIMIT;
 
   const allCandidates = async (): Promise<Candidate[]> => {
     const out: Candidate[] = [];
@@ -500,12 +634,43 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
       watchlistFallback = true;
       candidates = await allCandidates();
     }
+  } else if (kind === 'stock' && allowed.some((x) => x.id === 'yahoo-bursa')) {
+    // Full Bursa universe via roster, prefiltered on the roster's own
+    // price/change/volume so only plausible counters need Yahoo daily bars.
+    try {
+      const roster = await fetchBursaRoster();
+      const source = allowed.find((x) => x.id === 'yahoo-bursa')!;
+      const pre = roster.filter((r) =>
+        (filters.priceMin === null || r.price >= filters.priceMin) &&
+        (filters.changeMin === null || (filters.strictMins ? r.changePct > filters.changeMin : r.changePct >= filters.changeMin)) &&
+        (filters.volumeMin === null || (filters.strictMins ? r.volume > filters.volumeMin : r.volume >= filters.volumeMin)));
+      universeNote = `Bursa roster ${roster.length.toLocaleString('en-US')} counters · ${pre.length} pass price/change/volume prefilter · daily bars verified on Yahoo (delayed)`;
+      candidates = pre
+        .map((r) => ({
+          source,
+          meta: {
+            symbol: `${r.code}.KL`, base: r.code, quote: 'MYR', pricePrecision: 3, volumePrecision: 0,
+            market: 'stock' as const, name: `${r.name} — ${r.code}`, exchange: 'Bursa Malaysia',
+          },
+        }))
+        .filter((c) => passesSecurityFilters(c.meta, filters));
+      // Other allowed stock sources still contribute their popular lists.
+      const others = allowed.filter((x) => x.id !== 'yahoo-bursa');
+      if (others.length > 0) {
+        const keep = allowed.splice(0, allowed.length, ...others);
+        candidates.push(...await allCandidates());
+        allowed.splice(0, allowed.length, ...keep);
+      }
+    } catch (error) {
+      errors.push({ label: 'Bursa roster', message: `${error instanceof Error ? error.message : String(error)} — fell back to popular list` });
+      candidates = await allCandidates();
+    }
   } else {
     candidates = await allCandidates();
   }
 
   const total = candidates.length;
-  candidates = candidates.slice(0, SCAN_LIMIT);
+  candidates = candidates.slice(0, scanCap);
   const rows: ScreenerRow[] = [];
   let done = 0;
   let next = 0;
@@ -529,8 +694,13 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
           if (!row) errors.push({ label: `${candidate.meta.symbol} · ${candidate.source.name}`, message: 'Not enough closed bars' });
           else if (passesMarketFilters(row, filters)) rows.push(row);
         } else {
-          const candles = await candidate.source.fetchCandles(candidate.meta.symbol, timeframe, { limit: SCAN_BARS + 1 });
-          const row = rowFromCandles(candidate, closedBars(candles, timeframe).slice(-SCAN_BARS));
+          const candles = await candidate.source.fetchCandles(candidate.meta.symbol, scanTimeframe, { limit: (filters.dailyLive ? 121 : SCAN_BARS + 1) });
+          // Daily-live (VOL POWER) reads today's delayed daily bar like
+          // TradingView; other scans read closed bars at the chart timeframe.
+          const bars = filters.dailyLive
+            ? [...candles].sort((a, b) => a.time - b.time).slice(-120)
+            : closedBars(candles, scanTimeframe).slice(-SCAN_BARS);
+          const row = rowFromCandles(candidate, bars);
           if (!row) errors.push({ label: `${candidate.meta.symbol} · ${candidate.source.name}`, message: 'Not enough closed bars' });
           else if (passesMarketFilters(row, filters)) rows.push(row);
         }
@@ -548,8 +718,9 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
     errors,
     candidates: total,
     scanned: candidates.length,
-    timeframe,
+    timeframe: scanTimeframe,
     scannedAt: Date.now(),
     watchlistFallback,
+    ...(universeNote ? { universeNote } : {}),
   };
 }
