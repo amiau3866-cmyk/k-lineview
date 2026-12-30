@@ -195,3 +195,106 @@ describe('top Screener menu', () => {
     expect(panelCss).not.toContain('.scr-menu');
   });
 });
+
+describe('pine screener', () => {
+  const strategySource = `//@version=5
+strategy("K1 - Time Machine", overlay = true)
+basis = ta.sma(close, 3)
+if ta.crossover(close, basis)
+    strategy.entry("Long", strategy.long)
+if ta.crossunder(close, basis)
+    strategy.entry("Short", strategy.short)
+`;
+  const record = { id: 'k1-time-machine', source: strategySource, inputs: {} };
+  const aligned = Math.floor(Date.now() / 300_000) * 300_000;
+  const crossBars = [100, 99, 98, 97, 96, 95, 94, 93, 92, 90, 91, 95]
+    .map((close, i, all) => candle(aligned - (all.length - i) * 300_000, close, 100 + i));
+
+  it('presets are Signal All, Long, Short and Position', async () => {
+    const { PINE_PRESETS, presetsFor } = await import('../src/screener/logic');
+    expect(PINE_PRESETS.map((p) => p.label)).toEqual(['Signal All', 'Long', 'Short', 'Position']);
+    expect(presetsFor('pine')[0].apply.signal).toBe('all');
+  });
+
+  it('signal is the fresh entry on the last closed bar; position is after that bar', async () => {
+    const { evaluateStrategy } = await import('../src/screener/logic');
+    const candidate = { source: fakeSource('binance', [], []), meta: meta('BTCUSDT') };
+    const outcome = await evaluateStrategy(record, candidate, '5m', crossBars);
+    expect(outcome).toEqual({ signal: 'long', position: 'flat', signalTime: crossBars[crossBars.length - 1].time });
+    // One more bar: the order filled at its open, so position is long and no fresh signal.
+    const next = [...crossBars, candle(crossBars[crossBars.length - 1].time + 300_000, 96, 200)];
+    expect(await evaluateStrategy(record, candidate, '5m', next)).toEqual({ signal: null, position: 'long', signalTime: null });
+  });
+
+  it('matches the chart engine report on the same BTC bars', async () => {
+    const { evaluateStrategy } = await import('../src/screener/logic');
+    const { compileScript } = await import('../src/script/engine');
+    const compiled = compileScript(strategySource);
+    if (!compiled.ok) throw compiled.error;
+    compiled.engine.setSymbol({ ticker: 'BTCUSDT', period: '5', periodSeconds: 300, mintick: 0.01, source: 'binance' });
+    const run = compiled.engine.run(crossBars.map((c) => ({ timestamp: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })));
+    expect(run.error).toBeNull();
+    const report = compiled.engine.strategy!;
+    const outcome = await evaluateStrategy(record, { source: fakeSource('binance', [], []), meta: meta('BTCUSDT') }, '5m', crossBars);
+    expect(report.entrySignals[report.entrySignals.length - 1]).toMatchObject({ bar: crossBars.length - 1, direction: outcome.signal });
+    expect(report.summary.positionSize).toBe(0);
+    expect(outcome.position).toBe('flat');
+  });
+
+  it('loads saved strategies from the browser layout only, indicators excluded', async () => {
+    const { loadSavedStrategies } = await import('../src/screener/logic');
+    const storage = new MemoryStorage();
+    storage.setItem('kandle:layout', JSON.stringify({ scripts: [
+      record,
+      { id: 'ind', source: '//@version=5\nindicator("X")\nplot(close)\n', inputs: {} },
+      { id: 'bad', source: 'strategy(', inputs: {} },
+    ] }));
+    const loaded = loadSavedStrategies(storage);
+    expect(loaded.map((s) => s.title)).toEqual(['K1 - Time Machine']);
+  });
+
+  it('scan runs the strategy per watchlist symbol and keeps matches only', async () => {
+    const storage = new MemoryStorage();
+    storage.setItem('kandle:watchlist', JSON.stringify({
+      version: 1, open: false,
+      items: [{ source: 'binance', symbol: 'BTCUSDT' }, { source: 'binance', symbol: 'ETHUSDT' }],
+    }));
+    const flatBars = crossBars.map((c) => ({ ...c, open: 50, high: 50, low: 50, close: 50 }));
+    const { getSource } = await import('../src/data/sources');
+    const binance = getSource('binance') as unknown as Record<string, unknown>;
+    const originalFetch = binance.fetchCandles;
+    const originalList = binance.listSymbols;
+    const limits: number[] = [];
+    binance.fetchCandles = async (symbol: string, _tf: string, opts: { limit: number }) => {
+      limits.push(opts.limit);
+      return symbol === 'BTCUSDT' ? crossBars : flatBars;
+    };
+    binance.listSymbols = async () => [meta('BTCUSDT'), meta('ETHUSDT')];
+    try {
+      const result = await runScan({
+        kind: 'pine',
+        filters: { ...defaultFilters(), signal: 'all' },
+        sort: { key: 'signalTime', dir: -1 },
+        timeframe: '5m', storage, strategy: record,
+      });
+      expect(result.scanned).toBe(2);
+      expect(result.rows.map((r) => [r.meta.symbol, r.signal, r.position])).toEqual([['BTCUSDT', 'long', 'flat']]);
+      expect(result.errors).toEqual([]);
+      expect(Math.min(...limits)).toBeGreaterThanOrEqual(1000);
+    } finally {
+      binance.fetchCandles = originalFetch;
+      binance.listSymbols = originalList;
+    }
+  });
+
+  it('saved pine screens keep the strategy id', () => {
+    const storage = new MemoryStorage();
+    saveSavedScreens(storage, [{
+      name: 'Signals', kind: 'pine', strategyId: 'k1-time-machine',
+      filters: { ...defaultFilters(), signal: 'all' }, sort: { key: 'signalTime', dir: -1 },
+    }]);
+    const loaded = loadSavedScreens(storage);
+    expect(loaded[0]).toMatchObject({ kind: 'pine', strategyId: 'k1-time-machine' });
+    expect(loaded[0].filters.signal).toBe('all');
+  });
+});

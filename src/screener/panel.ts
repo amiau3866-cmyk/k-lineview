@@ -9,17 +9,19 @@ import type { MarketType, SymbolMeta } from '../data/types';
 import type { KeyValueStorage } from '../store/layout';
 import { h, ICONS } from '../ui/dom';
 import {
-  PRESETS,
   SCAN_LIMIT,
   SCREENER_MARKETS,
   SCREENER_TITLES,
   defaultFilters,
   loadSavedScreens,
+  loadSavedStrategies,
+  presetsFor,
   runScan,
   saveSavedScreens,
   screenerSources,
   sortRows,
   type SavedScreen,
+  type SavedStrategy,
   type ScanResult,
   type ScreenerFilters,
   type ScreenerKind,
@@ -55,6 +57,8 @@ interface KindState {
   result: ScanResult | null;
   stale: boolean;
   scannedOnce: boolean;
+  /** Pine only: selected saved strategy record id. */
+  strategyId: string;
 }
 
 const MARKET_LABELS: Record<MarketType, string> = {
@@ -75,10 +79,18 @@ function compactVolume(v: number): string {
 }
 
 export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
+  const blank = (): KindState => ({ filters: defaultFilters(), sort: { key: 'symbol', dir: 1 }, presetId: 'all', result: null, stale: false, scannedOnce: false, strategyId: '' });
   const states: Record<ScreenerKind, KindState> = {
-    stock: { filters: defaultFilters(), sort: { key: 'symbol', dir: 1 }, presetId: 'all', result: null, stale: false, scannedOnce: false },
-    crypto: { filters: defaultFilters(), sort: { key: 'symbol', dir: 1 }, presetId: 'all', result: null, stale: false, scannedOnce: false },
+    stock: blank(),
+    crypto: blank(),
+    pine: {
+      ...blank(),
+      filters: { ...defaultFilters(), signal: 'all' },
+      sort: { key: 'signalTime', dir: -1 },
+      presetId: 'signal-all',
+    },
   };
+  let strategies: SavedStrategy[] = loadSavedStrategies(opts.storage);
   let kind: ScreenerKind = 'crypto';
   let saved = loadSavedScreens(opts.storage);
   let scanSeq = 0;
@@ -88,12 +100,14 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
   const switchBtns: Record<ScreenerKind, HTMLButtonElement> = {
     stock: h('button', { class: 'scr-switch-btn', type: 'button', onclick: () => panel.open('stock') }, 'Stock') as HTMLButtonElement,
     crypto: h('button', { class: 'scr-switch-btn', type: 'button', onclick: () => panel.open('crypto') }, 'Crypto') as HTMLButtonElement,
+    pine: h('button', { class: 'scr-switch-btn', type: 'button', onclick: () => panel.open('pine') }, 'Pine') as HTMLButtonElement,
   };
   const switcher = h('div', { class: 'scr-switch', role: 'group', 'aria-label': 'Screener type' },
     switchBtns.stock,
     switchBtns.crypto,
-    h('button', { class: 'scr-switch-btn', type: 'button', disabled: true, title: 'Pine Screener — coming later' }, 'Pine'),
+    switchBtns.pine,
   );
+  const strategySelect = h('select', { class: 'scr-select scr-strategy-select', 'aria-label': 'Saved strategy', title: 'Saved strategy (this browser only)' }) as HTMLSelectElement;
   const tfLabel = h('span', { class: 'scr-tf muted' });
   const status = h('span', { class: 'scr-status muted', 'aria-live': 'polite' });
   const scanBtn = h('button', { class: 'btn btn-primary scr-scan', type: 'button' }, 'Scan') as HTMLButtonElement;
@@ -114,7 +128,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     { class: 'screener-panel', hidden: true, 'aria-label': 'Screener' },
     resize,
     h('header', { class: 'scr-head' }, title, switcher, tfLabel, h('span', { class: 'spacer' }), status, scanBtn, closeBtn),
-    h('div', { class: 'scr-tools' }, presetRow, h('span', { class: 'scr-tools-sep' }), watchSelect, filterChips, addFilterBtn),
+    h('div', { class: 'scr-tools' }, presetRow, h('span', { class: 'scr-tools-sep' }), strategySelect, watchSelect, filterChips, addFilterBtn),
     progress,
     body,
   );
@@ -126,18 +140,29 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
 
   function renderHead(): void {
     title.textContent = SCREENER_TITLES[kind];
-    for (const k of ['stock', 'crypto'] as const) {
+    for (const k of ['stock', 'crypto', 'pine'] as const) {
       switchBtns[k].classList.toggle('active', k === kind);
       switchBtns[k].setAttribute('aria-pressed', String(k === kind));
     }
     tfLabel.textContent = `Timeframe: ${getTimeframe(opts.timeframe())?.label ?? opts.timeframe()} (chart)`;
     watchSelect.value = state().filters.watchlistOnly ? 'watchlist' : 'all';
-    scanBtn.disabled = scanning;
+    strategySelect.hidden = kind !== 'pine';
+    if (kind === 'pine') {
+      if (!strategies.some((x) => x.record.id === state().strategyId)) state().strategyId = strategies[0]?.record.id ?? '';
+      strategySelect.replaceChildren(
+        ...(strategies.length
+          ? strategies.map((x) => h('option', { value: x.record.id, selected: x.record.id === state().strategyId }, x.title))
+          : [h('option', { value: '' }, 'No saved strategy')]),
+      );
+      strategySelect.value = state().strategyId;
+      strategySelect.disabled = strategies.length === 0 || scanning;
+    }
+    scanBtn.disabled = scanning || (kind === 'pine' && strategies.length === 0);
     scanBtn.textContent = scanning ? 'Scanning…' : 'Scan';
   }
 
   function renderPresets(): void {
-    const chips: HTMLElement[] = PRESETS.map((preset) =>
+    const chips: HTMLElement[] = presetsFor(kind).map((preset) =>
       h('button', {
         class: `scr-chip${state().presetId === preset.id ? ' active' : ''}`,
         type: 'button',
@@ -160,6 +185,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
               const s = state();
               s.filters = { ...screen.filters, exchanges: [...screen.filters.exchanges], marketTypes: [...screen.filters.marketTypes] };
               s.sort = { ...screen.sort };
+              if (screen.strategyId) s.strategyId = screen.strategyId;
               s.presetId = `saved:${screen.name}`;
               s.stale = s.result !== null;
               renderAll();
@@ -189,6 +215,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       kind,
       filters: { ...s.filters, exchanges: [...s.filters.exchanges], marketTypes: [...s.filters.marketTypes] },
       sort: { ...s.sort },
+      ...(kind === 'pine' && s.strategyId ? { strategyId: s.strategyId } : {}),
     };
     saved = [...saved.filter((x) => !(x.kind === kind && x.name === screen.name)), screen];
     saveSavedScreens(opts.storage, saved);
@@ -197,7 +224,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     opts.toast(`Saved screen "${screen.name}"`);
   }
 
-  type FilterField = 'watchlist' | 'exchange' | 'marketType' | 'quote' | 'base' | 'price' | 'change' | 'volume' | 'volRatio';
+  type FilterField = 'watchlist' | 'exchange' | 'marketType' | 'quote' | 'base' | 'price' | 'change' | 'volume' | 'volRatio' | 'signal' | 'position';
   interface Chip { label: string; field: FilterField; clear: () => void }
   function activeChips(): Chip[] {
     const f = state().filters;
@@ -211,6 +238,8 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     }
     if (f.quote) chips.push({ label: `Quote ${f.quote.toUpperCase()}`, field: 'quote', clear: () => { f.quote = ''; } });
     if (f.base) chips.push({ label: `Base ${f.base}`, field: 'base', clear: () => { f.base = ''; } });
+    if (f.signal) chips.push({ label: f.signal === 'all' ? 'Signal All' : `Signal ${f.signal === 'long' ? 'Long' : 'Short'}`, field: 'signal', clear: () => { f.signal = ''; } });
+    if (f.position) chips.push({ label: f.position === 'any' ? 'Position' : `Position ${f.position[0].toUpperCase()}${f.position.slice(1)}`, field: 'position', clear: () => { f.position = ''; } });
     const numeric: Array<[keyof ScreenerFilters, string, FilterField]> = [
       ['priceMin', 'Price ≥', 'price'], ['priceMax', 'Price ≤', 'price'],
       ['changeMin', 'Chg % ≥', 'change'], ['changeMax', 'Chg % ≤', 'change'],
@@ -249,7 +278,10 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     const s = state();
     const result = s.result;
     if (!result) {
-      body.replaceChildren(h('p', { class: 'scr-empty muted' }, scanning ? 'Scanning…' : 'Press Scan to run the screener.'));
+      const empty = kind === 'pine' && strategies.length === 0
+        ? 'No saved strategy in this browser. Add a strategy to the chart in the Editor first, then reopen Pine Screener. Your code stays on this device.'
+        : scanning ? 'Scanning…' : 'Press Scan to run the screener.';
+      body.replaceChildren(h('p', { class: 'scr-empty muted' }, empty));
       status.textContent = '';
       return;
     }
@@ -260,14 +292,26 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       new Date(result.scannedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) +
       (s.stale ? ' · settings changed — Scan again' : '');
 
-    const columns: Array<{ key: SortKey; label: string; numeric?: boolean }> = [
-      { key: 'symbol', label: `Symbol ${result.rows.length}` },
-      { key: 'exchange', label: 'Exchange' },
-      { key: 'price', label: 'Price', numeric: true },
-      { key: 'change', label: `Chg % ${tf}`, numeric: true },
-      { key: 'volume', label: 'Volume', numeric: true },
-      { key: 'volRatio', label: 'Vol × avg', numeric: true },
-    ];
+    const columns: Array<{ key: SortKey; label: string; numeric?: boolean }> = kind === 'pine'
+      ? [
+          { key: 'symbol', label: `Symbol ${result.rows.length}` },
+          { key: 'exchange', label: 'Exchange' },
+          { key: 'signal', label: 'Signal' },
+          { key: 'position', label: 'Position' },
+          { key: 'price', label: 'Price', numeric: true },
+          { key: 'change', label: `Chg % ${tf}`, numeric: true },
+          { key: 'volume', label: 'Volume', numeric: true },
+          { key: 'volRatio', label: 'Vol × avg', numeric: true },
+          { key: 'signalTime', label: 'Signal time' },
+        ]
+      : [
+          { key: 'symbol', label: `Symbol ${result.rows.length}` },
+          { key: 'exchange', label: 'Exchange' },
+          { key: 'price', label: 'Price', numeric: true },
+          { key: 'change', label: `Chg % ${tf}`, numeric: true },
+          { key: 'volume', label: 'Volume', numeric: true },
+          { key: 'volRatio', label: 'Vol × avg', numeric: true },
+        ];
     const head = h('tr', {}, ...columns.map((col) => {
       const active = s.sort.key === col.key;
       return h('th', { class: col.numeric ? 'num' : '' },
@@ -294,10 +338,19 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
           name ? h('span', { class: 'scr-symbol-name muted' }, name) : null,
         ),
         h('td', {}, row.meta.exchange ?? row.source.name),
+        ...(kind === 'pine' ? [
+          h('td', {}, row.signal ? h('span', { class: `scr-badge ${row.signal}` }, row.signal === 'long' ? 'Long' : 'Short') : h('span', { class: 'muted' }, '—')),
+          h('td', {}, row.position && row.position !== 'flat'
+            ? h('span', { class: `scr-badge ${row.position}` }, row.position === 'long' ? 'Long' : 'Short')
+            : h('span', { class: 'muted' }, 'Flat')),
+        ] : []),
         h('td', { class: 'num' }, row.price.toFixed(row.meta.pricePrecision)),
         h('td', { class: `num ${row.change >= 0 ? 'up' : 'down'}` }, `${row.change >= 0 ? '+' : ''}${row.change.toFixed(2)}%`),
         h('td', { class: 'num' }, compactVolume(row.volume)),
         h('td', { class: 'num' }, row.volRatio === null ? '—' : `${row.volRatio.toFixed(2)}×`),
+        ...(kind === 'pine' ? [h('td', { class: 'scr-signal-time' }, row.signalTime
+          ? new Date(row.signalTime).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+          : '—')] : []),
       );
     });
     const table = h('div', { class: 'scr-table-wrap' },
@@ -307,10 +360,14 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     if (result.rows.length === 0) notes.push(h('p', { class: 'scr-empty muted' }, 'No matches. Loosen the filters and Scan again.'));
     if (result.watchlistFallback) {
       notes.push(h('p', { class: 'scr-note muted' },
-        `No ${kind === 'stock' ? 'stock' : 'crypto'} symbols in your Kandle watchlist — showing All symbols. Add symbols to the watchlist to scan only those.`));
+        `No ${kind === 'pine' ? '' : `${kind} `}symbols in your Kandle watchlist — showing All symbols. Add symbols to the watchlist to scan only those.`));
     }
     if (kind === 'stock') {
       notes.push(h('p', { class: 'scr-note muted' }, 'Stock universe: Kandle popular list + your watchlist rows. Yahoo Bursa data is delayed.'));
+    }
+    if (kind === 'pine') {
+      const title = strategies.find((x) => x.record.id === state().strategyId)?.title ?? 'Strategy';
+      notes.push(h('p', { class: 'scr-note muted' }, `${title} · Signal = fresh entry on the last closed bar · Position after that bar · up to 1,000 closed bars per symbol. Code stays in this browser.`));
     }
     if (result.errors.length > 0) {
       notes.push(h('details', { class: 'scr-errors' },
@@ -332,6 +389,10 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
 
   async function scan(): Promise<void> {
     if (scanning) return;
+    if (kind === 'pine' && !strategies.some((x) => x.record.id === state().strategyId)) {
+      renderAll();
+      return;
+    }
     scanning = true;
     const seq = ++scanSeq;
     const scanKind = kind;
@@ -347,6 +408,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
         timeframe: opts.timeframe(),
         storage: opts.storage,
         activeSourceId: opts.activeSource(),
+        strategy: scanKind === 'pine' ? strategies.find((x) => x.record.id === states[scanKind].strategyId)?.record ?? null : null,
         onProgress: (done, total) => {
           if (seq === scanSeq) (progress.firstElementChild as HTMLElement).style.width = `${total ? (done / total) * 100 : 100}%`;
         },
@@ -374,6 +436,11 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     state().stale = state().result !== null;
     renderAll();
   });
+  strategySelect.addEventListener('change', () => {
+    state().strategyId = strategySelect.value;
+    state().stale = state().result !== null;
+    renderAll();
+  });
   closeBtn.addEventListener('click', () => (opts.onCloseRequest ? opts.onCloseRequest() : panel.close()));
 
   // ------------------------------------------------------------------ filter editor
@@ -382,13 +449,15 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
 
   const FILTER_ICONS = {
     security: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/></svg>',
+    strategy: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19 9 12l4 3 7-9"/><path d="M15 6h5v5"/></svg>',
     market: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M7 4v3M7 15v5M5 7h4v8H5zM17 3v4M17 16v5M15 7h4v9h-4z"/></svg>',
     chevron: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>',
     back: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>',
     search: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>',
   };
 
-  interface FilterFieldDef { id: FilterField; label: string; category: 'security' | 'market' }
+  type FilterCategory = 'security' | 'market' | 'strategy';
+  interface FilterFieldDef { id: FilterField; label: string; category: FilterCategory }
   const FILTER_FIELDS: readonly FilterFieldDef[] = [
     { id: 'watchlist', label: 'Watchlist', category: 'security' },
     { id: 'exchange', label: 'Exchange', category: 'security' },
@@ -399,14 +468,20 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     { id: 'change', label: 'Change %', category: 'market' },
     { id: 'volume', label: 'Volume', category: 'market' },
     { id: 'volRatio', label: 'Volume vs average', category: 'market' },
+    { id: 'signal', label: 'Signal', category: 'strategy' },
+    { id: 'position', label: 'Position', category: 'strategy' },
   ];
+  const visibleFields = (): readonly FilterFieldDef[] =>
+    kind === 'pine' ? FILTER_FIELDS : FILTER_FIELDS.filter((x) => x.category !== 'strategy');
   const FILTER_CATEGORIES = [
     { id: 'security' as const, label: 'Security info', icon: FILTER_ICONS.security },
     { id: 'market' as const, label: 'Market data', icon: FILTER_ICONS.market },
+    { id: 'strategy' as const, label: 'Strategy', icon: FILTER_ICONS.strategy },
   ];
+  const visibleCategories = () => FILTER_CATEGORIES.filter((c) => kind === 'pine' || c.id !== 'strategy');
 
   let filterMenu: HTMLElement | null = null;
-  let filterNav: { category: 'security' | 'market' | null; field: FilterField | null; query: string } = { category: null, field: null, query: '' };
+  let filterNav: { category: FilterCategory | null; field: FilterField | null; query: string } = { category: null, field: null, query: '' };
   let renderFilterMenu: (() => void) | null = null;
 
   function closeFilterMenu(): void {
@@ -436,6 +511,8 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       case 'change': return f.changeMin !== null || f.changeMax !== null;
       case 'volume': return f.volumeMin !== null;
       case 'volRatio': return f.volRatioMin !== null;
+      case 'signal': return f.signal !== '';
+      case 'position': return f.position !== '';
     }
   }
 
@@ -450,6 +527,8 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     if (id === 'change') { f.changeMin = null; f.changeMax = null; }
     if (id === 'volume') f.volumeMin = null;
     if (id === 'volRatio') f.volRatioMin = null;
+    if (id === 'signal') f.signal = '';
+    if (id === 'position') f.position = '';
   }
 
   /** Live-apply a filter edit: chips/head update, results go stale, popover stays. */
@@ -548,6 +627,29 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
         });
         return [h('label', { class: 'scr-field scr-field-stack' }, h('span', {}, id === 'quote' ? 'Quote currency contains' : 'Base / symbol contains'), input)];
       }
+      const radioRow = (label: string, checked: boolean, pick: () => void) => {
+        const input = h('input', { type: 'radio', name: `scr-${id}`, checked }) as HTMLInputElement;
+        input.addEventListener('change', () => { if (input.checked) { pick(); applyFilterEdit(); } });
+        return h('label', { class: 'scr-check' }, input, h('span', {}, label));
+      };
+      if (id === 'signal') {
+        return [
+          radioRow('Any', f.signal === '', () => { f.signal = ''; }),
+          radioRow('Signal All (Long or Short)', f.signal === 'all', () => { f.signal = 'all'; }),
+          radioRow('Signal Long', f.signal === 'long', () => { f.signal = 'long'; }),
+          radioRow('Signal Short', f.signal === 'short', () => { f.signal = 'short'; }),
+          h('p', { class: 'scr-filter-note muted' }, 'Fresh entry order placed on the last closed bar.'),
+        ];
+      }
+      if (id === 'position') {
+        return [
+          radioRow('Any', f.position === '', () => { f.position = ''; }),
+          radioRow('Position (Long or Short)', f.position === 'any', () => { f.position = 'any'; }),
+          radioRow('Position Long', f.position === 'long', () => { f.position = 'long'; }),
+          radioRow('Position Short', f.position === 'short', () => { f.position = 'short'; }),
+          radioRow('Position Flat', f.position === 'flat', () => { f.position = 'flat'; }),
+        ];
+      }
       const numeric = (label: string, key: 'priceMin' | 'priceMax' | 'changeMin' | 'changeMax' | 'volumeMin' | 'volRatioMin') => {
         const input = h('input', {
           class: 'scr-input scr-input-wide', type: 'number', step: 'any',
@@ -591,16 +693,16 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
             onclick: () => { filterNav = { category: null, field: null, query: '' }; render(); } }),
           h('span', { class: 'scr-filter-heading' }, cat.label),
         );
-        menuBody.replaceChildren(...FILTER_FIELDS.filter((x) => x.category === category).map((def) => fieldRow(def)));
+        menuBody.replaceChildren(...visibleFields().filter((x) => x.category === category).map((def) => fieldRow(def)));
         footer.replaceChildren();
       } else {
         head.replaceChildren(h('span', { class: 'scr-filter-heading' }, 'Filters'));
         if (q) {
-          const matches = FILTER_FIELDS.filter((x) => x.label.toLowerCase().includes(q));
+          const matches = visibleFields().filter((x) => x.label.toLowerCase().includes(q));
           menuBody.replaceChildren(...(matches.length ? matches.map((def) => fieldRow(def, true)) : [h('p', { class: 'scr-filter-note muted' }, 'No filters match.')]));
         } else {
-          menuBody.replaceChildren(...FILTER_CATEGORIES.map((cat) => {
-            const fields = FILTER_FIELDS.filter((x) => x.category === cat.id);
+          menuBody.replaceChildren(...visibleCategories().map((cat) => {
+            const fields = visibleFields().filter((x) => x.category === cat.id);
             const active = fields.filter((x) => fieldActive(x.id)).length;
             return h('button', {
               class: 'scr-filter-row scr-filter-category', type: 'button',
@@ -618,7 +720,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
           h('button', { class: 'scr-link-btn', type: 'button', onclick: () => {
             const keepWatchlist = state().filters.watchlistOnly;
             state().filters = { ...defaultFilters(), watchlistOnly: keepWatchlist };
-            state().presetId = 'all';
+            state().presetId = 'custom';
             state().stale = state().result !== null;
             renderAll();
             render();
@@ -672,6 +774,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       }
       closeFilterMenu();
       kind = next;
+      if (kind === 'pine') strategies = loadSavedStrategies(opts.storage);
       root.hidden = false;
       renderAll();
       opts.onVisibilityChange?.(true);

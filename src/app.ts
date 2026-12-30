@@ -298,7 +298,7 @@ export class App {
     const screenerMenu = h('div', { class: 'popover tb-menu scr-menu', role: 'menu', 'aria-label': 'Screener', hidden: true },
       h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', onclick: () => this.openScreener('stock') }, 'Stock Screener'),
       h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', onclick: () => this.openScreener('crypto') }, 'Crypto Screener'),
-      h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', disabled: true, title: 'Pine Screener is not built yet' }, 'Pine Screener'),
+      h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', onclick: () => this.openScreener('pine') }, 'Pine Screener'),
     );
     document.body.append(screenerMenu);
     this.screenerBtn = screenerBtn;
@@ -581,7 +581,7 @@ export class App {
     return this.screenerLoading;
   }
 
-  /** Opens the Screener tab (Stock or Crypto); first open of each scans once. */
+  /** Opens the Screener window (Stock, Crypto or Pine); first open of each scans once. */
   openScreener(kind: ScreenerKind): void {
     if (this.screenerMenu) this.screenerMenu.hidden = true;
     this.screenerBtn?.setAttribute('aria-expanded', 'false');

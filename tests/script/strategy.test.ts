@@ -606,3 +606,26 @@ if ta.crossunder(ta.sma(close, 5), ta.sma(close, 20))
     expect(backtestSummary(r, 0).trades).toEqual([]);
   });
 });
+
+describe('entry signals', () => {
+  const bars: Bar[] = [
+    [100, 101, 99, 100],
+    [100, 102, 99, 101],
+    [101, 103, 100, 102],
+    [102, 103, 98, 99],
+  ];
+
+  it('records a fresh opening entry, not repeats while pyramiding is full', () => {
+    const { report } = simulate(bars, (_i, b) => long(b));
+    expect(report.entrySignals).toEqual([{ bar: 0, time: 0, direction: 'long', id: 'L', label: 'L' }]);
+  });
+
+  it('records a reversal entry and drops a same-bar cancelled entry', () => {
+    const { report } = simulate(bars, all(
+      at(0, (b) => long(b)),
+      at(2, (b) => short(b)),
+      at(3, (b) => { long(b, 'X'); b.cancel('X'); }),
+    ));
+    expect(report.entrySignals.map((s) => [s.bar, s.direction])).toEqual([[0, 'long'], [2, 'short']]);
+  });
+});

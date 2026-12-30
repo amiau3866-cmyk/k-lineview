@@ -190,8 +190,18 @@ export const noRisk = (): RiskSettings => ({
   maxConsLossDays: null,
 });
 
+export interface EntrySignal {
+  bar: number;
+  time: number;
+  direction: 'long' | 'short';
+  id: string;
+  label: string;
+}
+
 export interface StrategyReport {
   config: StrategyConfig;
+  /** Fresh opening entry orders placed by the script, oldest first. */
+  entrySignals: EntrySignal[];
   /** strategy.risk.* settings the script set. */
   risk: RiskSettings;
   /** Every time a risk rule triggered, oldest first. */
@@ -289,6 +299,7 @@ export class Broker {
   private trades: Trade[] = [];
   private closed: ClosedTrade[] = [];
   private fills: Fill[] = [];
+  private entrySignals: EntrySignal[] = [];
   private orders: Array<PriceOrder | CloseOrder> = [];
   private exits: ExitOrder[] = [];
   private equityCurve: number[] = [];
@@ -331,6 +342,7 @@ export class Broker {
     this.trades = [];
     this.closed = [];
     this.fills = [];
+    this.entrySignals = [];
     this.orders = [];
     this.exits = [];
     this.equityCurve = [];
@@ -486,6 +498,11 @@ export class Broker {
     return this.closed.length;
   }
 
+  /** Latest fresh opening entry signal placed by the script, or null. */
+  get lastEntrySignal(): EntrySignal | null {
+    return this.entrySignals[this.entrySignals.length - 1] ?? null;
+  }
+
   get winCount(): number {
     return this.closed.filter((t) => t.pnl > 0).length;
   }
@@ -537,10 +554,27 @@ export class Broker {
     if (isSet(qty) && !(qty > 0)) return;
     if (this.blocked) return;
     const order: PriceOrder = { kind, id, side, qty, limit, stop, comment, seq: this.seq++, ocaName: ocaName || null, ocaType };
+    if (this.opensPosition(kind, side, qty)) {
+      this.entrySignals.push({ bar: this.bar, time: this.time, direction: side > 0 ? 'long' : 'short', id, label: comment ?? id });
+    }
     // Placing an order with the id of a pending one replaces it.
     const i = this.orders.findIndex((o) => o.kind === kind && o.id === id);
     if (i >= 0) this.orders[i] = order;
     else this.orders.push(order);
+  }
+
+  /** True when this order would open, reverse or add to a position (a fresh entry signal). */
+  private opensPosition(kind: PriceOrder['kind'], side: Side, qty: number): boolean {
+    if (!this.allows(side)) return false;
+    const pos = this.positionSize;
+    if (pos * side < 0) {
+      if (kind === 'entry') return true;
+      const orderQty = isSet(qty) ? qty : this.orderQty({ kind, id: '', side, qty, limit: NaN, stop: NaN, comment: null, seq: 0, ocaName: null, ocaType: 'none' }, this.mark);
+      return orderQty > Math.abs(pos) + EPS;
+    }
+    if (pos === 0) return true;
+    if (kind === 'order') return true;
+    return this.trades.length < Math.max(1, this.config.pyramiding);
   }
 
   /** strategy.exit: a take-profit, stop-loss and/or trailing stop bracket for open entries. */
@@ -569,11 +603,13 @@ export class Broker {
   cancel(id: string): void {
     this.orders = this.orders.filter((o) => o.kind === 'close' || o.id !== id);
     this.exits = this.exits.filter((e) => e.id !== id);
+    this.entrySignals = this.entrySignals.filter((s) => s.bar !== this.bar || s.id !== id);
   }
 
   cancelAll(): void {
     this.orders = this.orders.filter((o) => o.kind === 'close');
     this.exits = [];
+    this.entrySignals = this.entrySignals.filter((s) => s.bar !== this.bar);
   }
 
   // ------------------------------------------------------------------ bar processing
@@ -973,6 +1009,7 @@ export class Broker {
       trades: this.closed.slice(),
       openTrades,
       fills: this.fills.slice(),
+      entrySignals: this.entrySignals.slice(),
       equity,
       times: times.slice(0, n),
       closes: closes.slice(0, n),
