@@ -123,10 +123,14 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'More screens',
   }, 'More ⌄') as HTMLButtonElement;
   const presetRow = h('div', { class: 'scr-presets', role: 'group', 'aria-label': 'Preset screens' });
-  const screenNameBtn = h('button', {
-    class: 'scr-screen-name', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
-    title: 'Saved screens',
-  }) as HTMLButtonElement;
+  // Plain editable text, no dropdown: type a name, Save keeps it.
+  const screenNameInput = h('input', {
+    class: 'scr-screen-name', type: 'text', maxlength: '40',
+    'aria-label': 'Screener name', title: 'Screener name — edit, then Save',
+    spellcheck: 'false',
+  }) as HTMLInputElement;
+  const unsavedDot = h('span', { class: 'scr-unsaved-dot', title: 'Unsaved changes', 'aria-label': 'Unsaved changes', hidden: true });
+  const screenNameWrap = h('span', { class: 'scr-screen-name-wrap' }, screenNameInput, unsavedDot);
   const saveBtn = h('button', { class: 'scr-save-btn', type: 'button' }, 'Save') as HTMLButtonElement;
   const watchSelect = h('select', { class: 'scr-select', 'aria-label': 'Watchlist filter', title: 'Watchlist filter' },
     h('option', { value: 'watchlist' }, 'Watchlist'),
@@ -143,7 +147,6 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     { class: 'screener-panel', hidden: true, 'aria-label': 'Screener' },
     resize,
     h('header', { class: 'scr-head' }, title, switcher, tfLabel, h('span', { class: 'spacer' }), status, scanBtn, closeBtn),
-    h('div', { class: 'scr-name-row' }, screenNameBtn),
     presetRow,
     h('div', { class: 'scr-tools' }, strategySelect, watchSelect, filterChips, addFilterBtn),
     progress,
@@ -183,23 +186,24 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     }
     scanBtn.disabled = scanning || (kind === 'pine' && strategies.length === 0);
     scanBtn.textContent = scanning ? 'Scanning…' : 'Scan';
-    screenNameBtn.replaceChildren(
-      h('span', { class: 'scr-screen-name-text' }, state().screenName),
-      state().dirty ? h('span', { class: 'scr-unsaved-dot', title: 'Unsaved changes', 'aria-label': 'Unsaved changes' }) : h('span', { hidden: true }),
-      h('span', { class: 'scr-screen-chevron', 'aria-hidden': 'true' }, '⌄'),
-    );
-    screenNameBtn.title = state().dirty ? `${state().screenName} — unsaved changes` : 'Saved screens';
+    if (document.activeElement !== screenNameInput && screenNameInput.value !== state().screenName) {
+      screenNameInput.value = state().screenName;
+    }
+    unsavedDot.hidden = !state().dirty;
     // Save is always the last, always-visible item on the preset row (see
     // renderPresets); it enables once the setup is custom/unsaved. Its label
     // says which flow runs: update the named saved screen, or name a new one.
     saveBtn.disabled = !state().dirty;
-    const namedSaved = saved.some((x) => x.kind === kind && x.name === state().screenName);
-    saveBtn.textContent = namedSaved ? 'Save' : 'Save as…';
+    const namedSaved = saved.some((x) => x.kind === kind && x.name === state().screenName.trim());
+    const isPresetName = presetsFor(kind).some((x) => x.label === state().screenName.trim());
+    saveBtn.textContent = namedSaved || !isPresetName ? 'Save' : 'Save as…';
     saveBtn.title = !state().dirty
       ? 'No unsaved changes'
       : namedSaved
-        ? `Save changes to "${state().screenName}"`
-        : 'Save this custom screen under a name';
+        ? `Save changes to "${state().screenName.trim()}"`
+        : isPresetName
+          ? 'Name this custom screen (edit the name, or Save as…)'
+          : `Save screen "${state().screenName.trim()}"`;
   }
 
   function applyPreset(preset: ReturnType<typeof presetsFor>[number]): void {
@@ -241,18 +245,28 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       // Saved screens get their own pill, after the presets, before Save.
       ...saved.filter((x) => x.kind === kind).map((screen) => ({ id: `saved:${screen.name}`, label: screen.name, savedScreen: screen })),
     ];
-    presetPills.replaceChildren(...pillItems.map((item) =>
-      h('button', {
+    presetPills.replaceChildren(...pillItems.map((item) => {
+      const pill = h('button', {
         class: `scr-preset-pill${item.savedScreen ? ' scr-saved-pill' : ''}${state().presetId === item.id ? ' active' : ''}`,
         type: 'button',
         'aria-pressed': String(state().presetId === item.id),
-        title: item.savedScreen ? `Saved screen "${item.label}"` : item.label,
+        title: item.savedScreen ? `Saved screen "${item.label}" — click to apply` : item.label,
         dataset: { pillId: item.id },
         onclick: () => (item.savedScreen ? applySavedScreen(item.savedScreen) : applyPreset(item.preset!)),
-      }, item.label),
-    ));
-    // Row order is always: pills (overflow into More) · More · Save last.
-    presetRow.replaceChildren(presetPills, moreBtn, saveBtn);
+      }, item.label);
+      if (!item.savedScreen) return pill;
+      // Saved pill: click applies, × deletes.
+      return h('span', { class: 'scr-saved-pill-wrap' }, pill,
+        h('button', {
+          class: 'scr-saved-pill-x', type: 'button',
+          'aria-label': `Delete saved screen ${item.label}`, title: `Delete saved screen "${item.label}"`,
+          onclick: (e: Event) => { e.stopPropagation(); deleteSavedScreen(item.savedScreen!); },
+        }, '×'),
+      );
+    }));
+    // One compact row: Screener Name · preset/saved pills (overflow into
+    // More) · More · Save last. Filters live on the next row.
+    presetRow.replaceChildren(screenNameWrap, presetPills, moreBtn, saveBtn);
     requestAnimationFrame(layoutPresetRow);
   }
 
@@ -284,7 +298,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       visible.add(i);
     }
     // The active pill must stay visible: swap it in for the last visible pill.
-    const activeIndex = pills.findIndex((pill) => pill.classList.contains('active'));
+    const activeIndex = pills.findIndex((pill) => pill.classList.contains('active') || pill.querySelector('.scr-preset-pill.active'));
     if (activeIndex >= 0 && !visible.has(activeIndex)) {
       const lastVisible = [...visible].pop();
       if (lastVisible !== undefined) visible.delete(lastVisible);
@@ -341,7 +355,9 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       sort: { ...s.sort },
       ...(kind === 'pine' && s.strategyId ? { strategyId: s.strategyId } : {}),
     };
-    saved = [...saved.filter((x) => !(x.kind === kind && x.name === screen.name)), screen];
+    // Renaming a saved screen moves it: drop the old name too.
+    const previousName = s.presetId.startsWith('saved:') ? s.presetId.slice('saved:'.length) : null;
+    saved = [...saved.filter((x) => !(x.kind === kind && (x.name === screen.name || x.name === previousName))), screen];
     saveSavedScreens(opts.storage, saved);
     s.presetId = `saved:${screen.name}`;
     s.screenName = screen.name;
@@ -352,78 +368,45 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
 
   function saveCurrent(): void {
     const s = state();
-    // Save updates the named saved screen in place; a preset/custom setup
-    // needs a name first (Save as).
-    if (saved.some((x) => x.kind === kind && x.name === s.screenName)) {
-      persistScreen(s.screenName);
+    const name = s.screenName.trim();
+    // A typed custom name (or an existing saved name) saves directly. Only a
+    // preset name still needs Save as, so presets are never overwritten.
+    if (name && !presetsFor(kind).some((x) => x.label === name)) {
+      persistScreen(name);
       return;
     }
-    saveAs();
-  }
-
-  function saveAs(): void {
-    const name = window.prompt('Save screen as', state().dirty ? '' : state().screenName)?.trim();
-    if (name) persistScreen(name);
+    const prompted = window.prompt('Save screen as', '')?.trim();
+    if (prompted) persistScreen(prompted);
   }
   saveBtn.addEventListener('click', saveCurrent);
 
-  // Screen-name menu: Save / Save as / My screens / Default screens,
-  // TradingView title-dropdown style.
-  let screenMenu: HTMLElement | null = null;
-  function closeScreenMenu(): void {
-    screenMenu?.remove();
-    screenMenu = null;
-    screenNameBtn.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('pointerdown', onScreenMenuDown, true);
-    document.removeEventListener('keydown', onScreenMenuKey, true);
+  function deleteSavedScreen(screen: SavedScreen): void {
+    if (!window.confirm(`Delete saved screen "${screen.name}"?`)) return;
+    saved = saved.filter((x) => !(x.kind === screen.kind && x.name === screen.name));
+    saveSavedScreens(opts.storage, saved);
+    if (state().presetId === `saved:${screen.name}`) {
+      state().presetId = 'custom';
+      state().dirty = true;
+    }
+    renderAll();
+    opts.toast(`Deleted screen "${screen.name}"`);
   }
-  function onScreenMenuDown(e: PointerEvent): void {
-    if (screenMenu && !screenMenu.contains(e.target as Node) && !screenNameBtn.contains(e.target as Node)) closeScreenMenu();
-  }
-  function onScreenMenuKey(e: KeyboardEvent): void {
-    if (e.key === 'Escape') closeScreenMenu();
-  }
-  function openScreenMenu(): void {
-    if (screenMenu) { closeScreenMenu(); return; }
-    closeFilterMenu();
-    const item = (label: string, onclick: () => void, extra = '') =>
-      h('button', { class: `scr-screen-menu-item ${extra}`, type: 'button', role: 'menuitem', onclick: () => { closeScreenMenu(); onclick(); } }, label);
-    const mine = saved.filter((x) => x.kind === kind);
-    const menu = h('div', { class: 'scr-screen-menu', role: 'menu', 'aria-label': 'Saved screens' },
-      item('Save screen', saveCurrent),
-      item('Save screen as…', saveAs),
-      h('div', { class: 'scr-screen-menu-head' }, 'My screens'),
-      ...(mine.length
-        ? mine.map((screen) => h('div', { class: 'scr-screen-menu-row' },
-            h('button', {
-              class: `scr-screen-menu-item${state().presetId === `saved:${screen.name}` ? ' active' : ''}`,
-              type: 'button', role: 'menuitem', onclick: () => { closeScreenMenu(); applySavedScreen(screen); },
-            }, screen.name),
-            h('button', {
-              class: 'scr-chip-x', type: 'button', 'aria-label': `Delete saved screen ${screen.name}`, title: 'Delete saved screen',
-              onclick: () => {
-                saved = saved.filter((x) => !(x.kind === kind && x.name === screen.name));
-                saveSavedScreens(opts.storage, saved);
-                if (state().presetId === `saved:${screen.name}`) state().dirty = true;
-                closeScreenMenu();
-                renderAll();
-              },
-            }, '×'),
-          ))
-        : [h('p', { class: 'scr-screen-menu-empty muted' }, 'No saved screens yet.')]),
-      h('div', { class: 'scr-screen-menu-head' }, 'Default screens'),
-      ...presetsFor(kind).map((preset) => item(preset.label, () => applyPreset(preset), state().presetId === preset.id ? 'active' : '')),
-    );
-    screenMenu = menu;
-    document.body.append(menu);
-    const r = screenNameBtn.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))}px`;
-    menu.style.bottom = `${Math.max(8, window.innerHeight - r.top + 6)}px`;
-    screenNameBtn.setAttribute('aria-expanded', 'true');
-    document.addEventListener('pointerdown', onScreenMenuDown, true);
-    document.addEventListener('keydown', onScreenMenuKey, true);
-  }
-  screenNameBtn.addEventListener('click', openScreenMenu);
+
+  screenNameInput.addEventListener('input', () => {
+    state().screenName = screenNameInput.value;
+    state().dirty = true;
+    renderHead();
+  });
+  screenNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { screenNameInput.blur(); if (state().dirty) saveCurrent(); }
+    if (e.key === 'Escape') { screenNameInput.value = state().screenName; screenNameInput.blur(); }
+  });
+  screenNameInput.addEventListener('blur', () => {
+    state().screenName = screenNameInput.value.trim() || state().screenName;
+    screenNameInput.value = state().screenName;
+    renderHead();
+  });
+
 
   type FilterField = 'watchlist' | 'exchange' | 'marketType' | 'quote' | 'base' | 'price' | 'change' | 'volume' | 'volRatio' | 'avgVolume30' | 'rsi' | 'ema' | 'signal' | 'position';
   interface Chip { label: string; field: FilterField; clear: () => void }
@@ -1018,7 +1001,6 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
         progress.hidden = true;
       }
       closeFilterMenu();
-      closeScreenMenu();
       closeMoreMenu();
       kind = next;
       if (kind === 'pine') strategies = loadSavedStrategies(opts.storage);
@@ -1034,7 +1016,6 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       scanning = false;
       progress.hidden = true;
       closeFilterMenu();
-      closeScreenMenu();
       closeMoreMenu();
       root.hidden = true;
       opts.onVisibilityChange?.(false);
