@@ -4,7 +4,7 @@ import { APP } from './config';
 import { createDataLoader } from './chart/loader';
 import { barsForHistoryRange, DEFAULT_HISTORY_RANGE, type HistoryRangeId } from './chart/historyRange';
 import type { ScreenerPanel } from './screener/panel';
-import { createBottomWindow, type BottomTab, type BottomWindow } from './ui/bottomWindow';
+import { createBottomDock, type BottomDock } from './ui/bottomWindow';
 import type { ScreenerKind } from './screener/logic';
 import { getIndicatorDef, registerCustomIndicators } from './chart/indicators';
 import { DRAWING_TOOLS, registerCustomOverlays, type TrendLineData } from './chart/overlays';
@@ -136,11 +136,11 @@ export class App {
   private screener: ScreenerPanel | null = null;
   private screenerLoading: Promise<ScreenerPanel> | null = null;
   private screenerKind: ScreenerKind = 'crypto';
-  private bottom: BottomWindow | null = null;
-  private bottomSeq = 0;
-  private loadedInfoText = '';
+  private bottom: BottomDock | null = null;
   private screenerBtn: HTMLButtonElement | null = null;
   private screenerMenu: HTMLElement | null = null;
+  private bottomSeq = 0;
+  private loadedInfoText = '';
 
   constructor(
     private readonly root: HTMLElement,
@@ -304,7 +304,7 @@ export class App {
     screenerBtn.addEventListener('click', () => this.toggleScreenerMenu(screenerBtn));
     const indicatorsBtn = h(
       'button',
-      { class: 'tb-btn', title: 'Indicators (/)', onclick: () => this.indicatorPanel.open() },
+      { class: 'tb-btn', dataset: { action: 'indicators' }, title: 'Indicators (/)', onclick: () => this.indicatorPanel.open() },
       h('span', { html: ICONS.indicators }),
       h('span', { class: 'tb-label' }, 'Indicators'),
     );
@@ -501,14 +501,14 @@ export class App {
     document.addEventListener('pointerdown', onDown, true);
   }
 
-  // ---------------------------------------------------------------- bottom window
+  // ---------------------------------------------------------------- bottom windows
 
-  /** The one bottom window (Editor / Strategy / Screener tabs), created on first use. */
-  private ensureBottom(): BottomWindow {
+  /** Bottom dock for the separate Editor/Strategy and Screener windows. */
+  private ensureBottom(): BottomDock {
     if (!this.bottom) {
-      this.bottom = createBottomWindow({
-        onSelect: (tab) => void this.activateBottom(tab),
+      this.bottom = createBottomDock({
         onClose: () => this.closeBottom(),
+        storage: this.storage,
       });
       this.root.querySelector('.workspace')?.after(this.bottom.root);
     }
@@ -517,9 +517,9 @@ export class App {
 
   private updateBottomButtons(): void {
     const open = this.bottom?.isOpen() ?? false;
-    const tab = this.bottom?.activeTab();
-    this.screenerBtn?.classList.toggle('active', open && tab === 'screener');
-    this.scriptsBtn.classList.toggle('active', open && tab !== 'screener');
+    const kind = this.bottom?.activeKind();
+    this.scriptsBtn.classList.toggle('active', open && kind === 'scripts');
+    this.screenerBtn?.classList.toggle('active', open && kind === 'screener');
   }
 
   private closeBottom(): void {
@@ -531,13 +531,13 @@ export class App {
   }
 
   /**
-   * Brings a bottom tab to the front. Editor/Strategy and Screener modules
-   * lazy-load on first use; switching tabs never stacks panels.
+   * Brings one bottom window to the front: Editor/Strategy or Screener,
+   * never both. Modules lazy-load on first use.
    */
-  private async activateBottom(tab: BottomTab, opts: { scriptId?: string; kind?: ScreenerKind } = {}): Promise<void> {
+  private async activateBottom(tab: 'editor' | 'strategy' | 'screener', opts: { scriptId?: string; kind?: ScreenerKind } = {}): Promise<void> {
     const bottom = this.ensureBottom();
     const seq = ++this.bottomSeq;
-    bottom.show(tab);
+    bottom.show(tab === 'screener' ? 'screener' : 'scripts', tab === 'screener' ? 'Screener' : tab === 'strategy' ? 'Strategy' : 'Editor');
     this.updateBottomButtons();
     if (tab === 'screener') {
       if (opts.kind) this.screenerKind = opts.kind;
@@ -550,14 +550,11 @@ export class App {
       const panel = await this.loadScriptPanel();
       if (seq !== this.bottomSeq) return;
       if (tab === 'strategy') {
-        if (bottom.root.getBoundingClientRect().height < 400) {
-          bottom.root.style.height = `${Math.min(400, Math.max(240, window.innerHeight - 260))}px`;
-        }
         panel.showStrategy(opts.scriptId);
-      } else if (opts.scriptId) {
-        panel.openTab('editor', opts.scriptId);
       } else {
-        panel.open(); // draft tab; onTabChange syncs the shell tab
+        // Explicit Editor tab: panel.open() restores the draft's last tab,
+        // which may be Strategy and would bounce the shell tab away.
+        panel.openTab('editor', opts.scriptId);
       }
     }
     this.updateBottomButtons();
@@ -573,6 +570,7 @@ export class App {
         onPick: (sourceId, meta) => this.setSymbol(sourceId, meta),
         toast: (m, k) => this.toast(m, k),
         onVisibilityChange: () => this.updateBottomButtons(),
+        onCloseRequest: () => this.closeBottom(),
       });
       this.ensureBottom().body.append(panel.root);
       this.screener = panel;
@@ -1234,8 +1232,8 @@ export class App {
     manager.onChange(() => this.indicatorPanel.refresh());
 
     this.scriptsBtn.addEventListener('click', () => void this.toggleScriptEditor());
-    const indicatorsBtn = this.root.querySelector('.topbar .tb-btn');
-    if (indicatorsBtn) indicatorsBtn.after(this.scriptsBtn);
+    const indicatorsBtn = this.root.querySelector('.topbar [data-action="indicators"]');
+    if (indicatorsBtn) indicatorsBtn.before(this.scriptsBtn);
     this.topbar.add({ id: 'scripts', el: this.scriptsBtn });
     document.addEventListener('keydown', (e) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyS' && !topModal()) {
@@ -1282,9 +1280,10 @@ export class App {
         toast: (m, k) => this.toast(m, k),
         onVisibilityChange: () => this.updateBottomButtons(),
         onTabChange: (tab) => {
-          if (this.bottom?.isOpen() && this.bottom.activeTab() !== 'screener') this.bottom.show(tab);
+          if (this.bottom?.isOpen() && this.bottom.activeKind() === 'scripts') this.bottom.show('scripts', tab === 'strategy' ? 'Strategy' : 'Editor');
           this.updateBottomButtons();
         },
+        onCloseRequest: () => this.closeBottom(),
         onShowTime: (time) => (focusedChart()?.chart() ?? this.chart).scrollToTimestamp(time, 200),
         history: {
           get: () => this.layout.historyRange ?? DEFAULT_HISTORY_RANGE,
@@ -1305,9 +1304,9 @@ export class App {
   }
 
   async toggleScriptEditor(): Promise<void> {
-    // Scripts button toggles the bottom window when a script tab is front;
-    // from the Screener tab it switches Editor/Strategy to the front instead.
-    if (this.bottom?.isOpen() && this.bottom.activeTab() !== 'screener') {
+    // Scripts button toggles its window when front; from the Screener
+    // window it switches Editor to the front instead.
+    if (this.bottom?.isOpen() && this.bottom.activeKind() === 'scripts') {
       this.closeBottom();
       return;
     }

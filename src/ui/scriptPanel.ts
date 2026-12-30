@@ -32,6 +32,8 @@ export interface ScriptPanelOptions {
   storage: KeyValueStorage;
   toast: (message: string, kind?: 'info' | 'error') => void;
   onVisibilityChange?: (open: boolean) => void;
+  /** Close button pressed; a hosting dock closes the whole window. */
+  onCloseRequest?: () => void;
   /** Tab changed inside the panel, so a hosting bottom window can follow. */
   onTabChange?: (tab: 'editor' | 'strategy') => void;
   /** Scrolls the chart to a time (clicking a trade in the Strategy tab). */
@@ -308,7 +310,7 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
     view.focus();
   });
   strategyTab.addEventListener('click', () => setTab('strategy'));
-  closeBtn.addEventListener('click', () => panel.close());
+  closeBtn.addEventListener('click', () => (opts.onCloseRequest ? opts.onCloseRequest() : panel.close()));
   newBtn.addEventListener('click', () => {
     target = NEW_TARGET;
     refreshTargets();

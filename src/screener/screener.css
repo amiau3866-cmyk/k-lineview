@@ -233,43 +233,231 @@
   padding: 2px 0 2px 14px;
 }
 
-/* Filter editor popover, anchored above the Add filter button. */
+/* Filter popover: TradingView 2-level (Filters -> category -> field editor). */
+
+.scr-chip-label {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
 
 .scr-filter-menu {
   position: fixed;
   z-index: 60;
-  width: min(320px, calc(100vw - 16px));
-  overflow-y: auto;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--panel);
-  box-shadow: var(--shadow);
+  width: min(340px, calc(100vw - 16px));
   display: flex;
   flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.scr-filter-head {
+  display: flex;
+  align-items: center;
   gap: 6px;
+  min-height: 44px;
+  padding: 6px 14px 2px;
+  flex-shrink: 0;
 }
 
-.scr-filter-title {
+.scr-filter-heading {
   font-weight: 650;
-  margin-top: 6px;
+  font-size: 15px;
 }
 
-.scr-filter-title:first-child {
-  margin-top: 0;
+.scr-filter-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
 }
 
-.scr-filter-subtitle {
+.scr-filter-back:hover {
+  background: var(--hover);
+}
+
+.scr-filter-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 14px 8px;
+  padding: 0 10px;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  flex-shrink: 0;
+}
+
+.scr-filter-search[hidden] {
+  display: none;
+}
+
+.scr-filter-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.scr-filter-search-icon {
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.scr-filter-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+
+.scr-filter-body {
+  overflow-y: auto;
+  padding: 2px 8px 10px;
+  display: flex;
+  flex-direction: column;
+}
+
+.scr-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.scr-filter-row:hover {
+  background: var(--hover);
+}
+
+.scr-filter-cat-icon {
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.scr-filter-row-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.scr-filter-row-sub {
+  font-size: 11px;
+}
+
+.scr-filter-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.scr-filter-active-count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 650;
+  text-align: center;
+}
+
+.scr-filter-active-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.scr-filter-chevron {
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.scr-filter-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.scr-filter-footer:empty {
+  display: none;
+}
+
+.scr-link-btn {
+  border: 0;
+  background: none;
+  color: var(--accent-text, var(--accent));
+  font: inherit;
+  font-weight: 600;
+  padding: 6px 2px;
+  cursor: pointer;
+}
+
+.scr-link-btn:hover {
+  text-decoration: underline;
+}
+
+.scr-filter-done {
+  min-width: 76px;
+}
+
+.scr-filter-note {
+  margin: 6px 8px;
   font-size: 12px;
-  margin-top: 4px;
+}
+
+.scr-filter-editor-actions {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 8px 0;
 }
 
 .scr-check {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 28px;
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-radius: 8px;
   cursor: pointer;
+}
+
+.scr-check:hover {
+  background: var(--hover);
+}
+
+.scr-check input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
 }
 
 .scr-field {
@@ -278,32 +466,44 @@
   justify-content: space-between;
   gap: 10px;
   min-height: 32px;
+  padding: 6px 8px;
+}
+
+.scr-field-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.scr-field-stack > span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .scr-input {
   width: 150px;
-  height: 30px;
-  padding: 0 8px;
+  height: 34px;
+  padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--text);
   font: inherit;
 }
 
-.scr-filter-actions {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 10px;
-  position: sticky;
-  bottom: -12px;
-  padding: 8px 0 0;
-  background: var(--panel);
+.scr-input-wide {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.scr-input:focus {
+  outline: 0;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 /* Screener dropdown in the top bar. */
-
 .scr-menu {
   position: fixed;
   z-index: 60;
@@ -377,4 +577,117 @@
 .scr-switch-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+/* Match Kandle's Strategy window: same header rhythm, segmented pills,
+   table density and colours (strategyView.css / scriptPanel.css). */
+.scr-head {
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+.scr-title {
+  font-size: inherit;
+  font-weight: 600;
+}
+.scr-switch {
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-sizing: border-box;
+}
+.scr-switch-btn {
+  min-height: 0;
+  padding: 0 10px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.scr-switch-btn.active {
+  background: var(--hover);
+  color: var(--text);
+  font-weight: 600;
+}
+.scr-tools {
+  padding: 6px 12px 0;
+}
+.scr-chip {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.scr-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+.scr-select {
+  border-radius: 6px;
+  background: var(--bg);
+}
+.scr-body {
+  padding: 0 0 8px;
+}
+.scr-table {
+  font-size: 12px;
+}
+.scr-table th,
+.scr-table td {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.scr-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-weight: 500;
+}
+.scr-table th.num,
+.scr-table td.num {
+  padding-right: 10px;
+  padding-left: 10px;
+}
+.scr-th {
+  font-weight: 500;
+}
+.scr-symbol-pill {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.scr-empty,
+.scr-note,
+.scr-errors {
+  margin-left: 12px;
+  margin-right: 12px;
+}
+
+.scr-tools {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.scr-tools::-webkit-scrollbar { display: none; }
+.scr-tools > *, .scr-chips { flex-shrink: 0; flex-wrap: nowrap; }
+.scr-tools-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .scr-status { display: none; }
+  .scr-tf { display: none; }
 }

@@ -36,6 +36,7 @@ export interface ScreenerPanelOptions {
   onPick: (sourceId: string, meta: SymbolMeta) => void;
   toast: (message: string, kind?: 'info' | 'error') => void;
   onVisibilityChange?: (open: boolean) => void;
+  onCloseRequest?: () => void;
 }
 
 export interface ScreenerPanel {
@@ -113,8 +114,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     { class: 'screener-panel', hidden: true, 'aria-label': 'Screener' },
     resize,
     h('header', { class: 'scr-head' }, title, switcher, tfLabel, h('span', { class: 'spacer' }), status, scanBtn, closeBtn),
-    h('div', { class: 'scr-tools' }, presetRow),
-    h('div', { class: 'scr-tools' }, watchSelect, filterChips, addFilterBtn),
+    h('div', { class: 'scr-tools' }, presetRow, h('span', { class: 'scr-tools-sep' }), watchSelect, filterChips, addFilterBtn),
     progress,
     body,
   );
@@ -197,27 +197,28 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     opts.toast(`Saved screen "${screen.name}"`);
   }
 
-  interface Chip { label: string; clear: () => void }
+  type FilterField = 'watchlist' | 'exchange' | 'marketType' | 'quote' | 'base' | 'price' | 'change' | 'volume' | 'volRatio';
+  interface Chip { label: string; field: FilterField; clear: () => void }
   function activeChips(): Chip[] {
     const f = state().filters;
     const chips: Chip[] = [];
     const sources = screenerSources(kind, opts.activeSource());
     for (const id of f.exchanges) {
-      chips.push({ label: sources.find((s) => s.id === id)?.name ?? id, clear: () => { f.exchanges = f.exchanges.filter((x) => x !== id); } });
+      chips.push({ label: sources.find((s) => s.id === id)?.name ?? id, field: 'exchange', clear: () => { f.exchanges = f.exchanges.filter((x) => x !== id); } });
     }
     for (const m of f.marketTypes) {
-      chips.push({ label: MARKET_LABELS[m], clear: () => { f.marketTypes = f.marketTypes.filter((x) => x !== m); } });
+      chips.push({ label: MARKET_LABELS[m], field: 'marketType', clear: () => { f.marketTypes = f.marketTypes.filter((x) => x !== m); } });
     }
-    if (f.quote) chips.push({ label: `Quote ${f.quote.toUpperCase()}`, clear: () => { f.quote = ''; } });
-    if (f.base) chips.push({ label: `Base ${f.base}`, clear: () => { f.base = ''; } });
-    const numeric: Array<[keyof ScreenerFilters, string]> = [
-      ['priceMin', 'Price ≥'], ['priceMax', 'Price ≤'],
-      ['changeMin', 'Chg % ≥'], ['changeMax', 'Chg % ≤'],
-      ['volumeMin', 'Volume ≥'], ['volRatioMin', 'Vol × avg ≥'],
+    if (f.quote) chips.push({ label: `Quote ${f.quote.toUpperCase()}`, field: 'quote', clear: () => { f.quote = ''; } });
+    if (f.base) chips.push({ label: `Base ${f.base}`, field: 'base', clear: () => { f.base = ''; } });
+    const numeric: Array<[keyof ScreenerFilters, string, FilterField]> = [
+      ['priceMin', 'Price ≥', 'price'], ['priceMax', 'Price ≤', 'price'],
+      ['changeMin', 'Chg % ≥', 'change'], ['changeMax', 'Chg % ≤', 'change'],
+      ['volumeMin', 'Volume ≥', 'volume'], ['volRatioMin', 'Vol × avg ≥', 'volRatio'],
     ];
-    for (const [key, label] of numeric) {
+    for (const [key, label, field] of numeric) {
       const v = f[key] as number | null;
-      if (v !== null) chips.push({ label: `${label} ${v}`, clear: () => { (f[key] as number | null) = null; } });
+      if (v !== null) chips.push({ label: `${label} ${v}`, field, clear: () => { (f[key] as number | null) = null; } });
     }
     return chips;
   }
@@ -225,7 +226,11 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
   function renderChips(): void {
     filterChips.replaceChildren(
       ...activeChips().map((chip) =>
-        h('span', { class: 'scr-chip active scr-filter-chip' }, chip.label,
+        h('span', { class: 'scr-chip active scr-filter-chip' },
+          h('button', {
+            class: 'scr-chip-label', type: 'button', title: `Edit filter ${chip.label}`,
+            onclick: () => openFilterMenu(chip.field),
+          }, chip.label),
           h('button', {
             class: 'scr-chip-x', type: 'button', 'aria-label': `Remove filter ${chip.label}`,
             onclick: () => {
@@ -369,97 +374,274 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     state().stale = state().result !== null;
     renderAll();
   });
-  closeBtn.addEventListener('click', () => panel.close());
+  closeBtn.addEventListener('click', () => (opts.onCloseRequest ? opts.onCloseRequest() : panel.close()));
 
   // ------------------------------------------------------------------ filter editor
+  // TradingView style, 2 levels: Filters -> category -> field editor,
+  // all in one popover with search pinned at the top.
+
+  const FILTER_ICONS = {
+    security: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/></svg>',
+    market: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M7 4v3M7 15v5M5 7h4v8H5zM17 3v4M17 16v5M15 7h4v9h-4z"/></svg>',
+    chevron: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>',
+    back: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>',
+    search: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>',
+  };
+
+  interface FilterFieldDef { id: FilterField; label: string; category: 'security' | 'market' }
+  const FILTER_FIELDS: readonly FilterFieldDef[] = [
+    { id: 'watchlist', label: 'Watchlist', category: 'security' },
+    { id: 'exchange', label: 'Exchange', category: 'security' },
+    { id: 'marketType', label: 'Market type', category: 'security' },
+    { id: 'quote', label: 'Quote currency', category: 'security' },
+    { id: 'base', label: 'Base currency', category: 'security' },
+    { id: 'price', label: 'Price', category: 'market' },
+    { id: 'change', label: 'Change %', category: 'market' },
+    { id: 'volume', label: 'Volume', category: 'market' },
+    { id: 'volRatio', label: 'Volume vs average', category: 'market' },
+  ];
+  const FILTER_CATEGORIES = [
+    { id: 'security' as const, label: 'Security info', icon: FILTER_ICONS.security },
+    { id: 'market' as const, label: 'Market data', icon: FILTER_ICONS.market },
+  ];
 
   let filterMenu: HTMLElement | null = null;
+  let filterNav: { category: 'security' | 'market' | null; field: FilterField | null; query: string } = { category: null, field: null, query: '' };
+  let renderFilterMenu: (() => void) | null = null;
+
   function closeFilterMenu(): void {
     filterMenu?.remove();
     filterMenu = null;
+    renderFilterMenu = null;
+    addFilterBtn.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', onFilterDown, true);
+    document.removeEventListener('keydown', onFilterKey, true);
   }
   function onFilterDown(e: PointerEvent): void {
-    if (filterMenu && !filterMenu.contains(e.target as Node) && !addFilterBtn.contains(e.target as Node)) closeFilterMenu();
+    if (filterMenu && !filterMenu.contains(e.target as Node) && !addFilterBtn.contains(e.target as Node) && !filterChips.contains(e.target as Node)) closeFilterMenu();
+  }
+  function onFilterKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape') closeFilterMenu();
   }
 
-  function openFilterMenu(): void {
+  function fieldActive(id: FilterField): boolean {
+    const f = state().filters;
+    switch (id) {
+      case 'watchlist': return f.watchlistOnly;
+      case 'exchange': return f.exchanges.length > 0;
+      case 'marketType': return f.marketTypes.length > 0;
+      case 'quote': return f.quote.trim() !== '';
+      case 'base': return f.base.trim() !== '';
+      case 'price': return f.priceMin !== null || f.priceMax !== null;
+      case 'change': return f.changeMin !== null || f.changeMax !== null;
+      case 'volume': return f.volumeMin !== null;
+      case 'volRatio': return f.volRatioMin !== null;
+    }
+  }
+
+  function clearField(id: FilterField): void {
+    const f = state().filters;
+    if (id === 'watchlist') f.watchlistOnly = false;
+    if (id === 'exchange') f.exchanges = [];
+    if (id === 'marketType') f.marketTypes = [];
+    if (id === 'quote') f.quote = '';
+    if (id === 'base') f.base = '';
+    if (id === 'price') { f.priceMin = null; f.priceMax = null; }
+    if (id === 'change') { f.changeMin = null; f.changeMax = null; }
+    if (id === 'volume') f.volumeMin = null;
+    if (id === 'volRatio') f.volRatioMin = null;
+  }
+
+  /** Live-apply a filter edit: chips/head update, results go stale, popover stays. */
+  function applyFilterEdit(): void {
+    state().presetId = 'custom';
+    state().stale = state().result !== null;
+    renderHead();
+    renderPresets();
+    renderChips();
+    renderBody();
+  }
+
+  function openFilterMenu(field?: FilterField): void {
     if (filterMenu) {
-      closeFilterMenu();
+      if (field) {
+        filterNav = { category: FILTER_FIELDS.find((x) => x.id === field)?.category ?? null, field, query: '' };
+        renderFilterMenu?.();
+      } else {
+        closeFilterMenu();
+      }
       return;
     }
-    const f = state().filters;
-    const sources = screenerSources(kind, opts.activeSource());
-    const draft: ScreenerFilters = { ...f, exchanges: [...f.exchanges], marketTypes: [...f.marketTypes] };
+    filterNav = field
+      ? { category: FILTER_FIELDS.find((x) => x.id === field)?.category ?? null, field, query: '' }
+      : { category: null, field: null, query: '' };
 
-    const checkbox = (label: string, checked: boolean, onchange: (on: boolean) => void) => {
-      const input = h('input', { type: 'checkbox', checked }) as HTMLInputElement;
-      input.addEventListener('change', () => onchange(input.checked));
-      return h('label', { class: 'scr-check' }, input, label);
-    };
-    const text = (label: string, value: string, placeholder: string, onchange: (v: string) => void) => {
-      const input = h('input', { class: 'scr-input', type: 'text', value, placeholder }) as HTMLInputElement;
-      input.addEventListener('input', () => onchange(input.value));
-      return h('label', { class: 'scr-field' }, h('span', {}, label), input);
-    };
-    const number = (label: string, value: number | null, onchange: (v: number | null) => void) => {
-      const input = h('input', { class: 'scr-input', type: 'number', step: 'any', value: value === null ? '' : String(value), placeholder: 'Any' }) as HTMLInputElement;
-      input.addEventListener('input', () => onchange(input.value.trim() === '' ? null : Number(input.value)));
-      return h('label', { class: 'scr-field' }, h('span', {}, label), input);
-    };
-
-    const menu = h('div', { class: 'scr-filter-menu', role: 'dialog', 'aria-label': 'Add filter' },
-      h('div', { class: 'scr-filter-title' }, 'Security info'),
-      checkbox('Watchlist only (Kandle watchlist)', draft.watchlistOnly, (on) => { draft.watchlistOnly = on; }),
-      h('div', { class: 'scr-filter-subtitle muted' }, 'Exchange'),
-      ...sources.map((s) => checkbox(s.name, draft.exchanges.includes(s.id), (on) => {
-        draft.exchanges = on ? [...draft.exchanges, s.id] : draft.exchanges.filter((x) => x !== s.id);
-      })),
-      h('div', { class: 'scr-filter-subtitle muted' }, 'Market type'),
-      ...SCREENER_MARKETS[kind].map((m) => checkbox(MARKET_LABELS[m], draft.marketTypes.includes(m), (on) => {
-        draft.marketTypes = on ? [...draft.marketTypes, m] : draft.marketTypes.filter((x) => x !== m);
-      })),
-      text('Quote currency', draft.quote, 'Any, e.g. USDT', (v) => { draft.quote = v; }),
-      text('Base / symbol search', draft.base, 'Any, e.g. BTC', (v) => { draft.base = v; }),
-      h('div', { class: 'scr-filter-title' }, 'Market data'),
-      number('Price ≥', draft.priceMin, (v) => { draft.priceMin = v; }),
-      number('Price ≤', draft.priceMax, (v) => { draft.priceMax = v; }),
-      number('Chg % ≥', draft.changeMin, (v) => { draft.changeMin = v; }),
-      number('Chg % ≤', draft.changeMax, (v) => { draft.changeMax = v; }),
-      number('Volume ≥', draft.volumeMin, (v) => { draft.volumeMin = v; }),
-      number('Vol × avg ≥', draft.volRatioMin, (v) => { draft.volRatioMin = v; }),
-      h('div', { class: 'scr-filter-actions' },
-        h('button', {
-          class: 'btn', type: 'button',
-          onclick: () => {
-            state().filters = { ...defaultFilters(), watchlistOnly: draft.watchlistOnly };
-            state().presetId = 'all';
-            state().stale = state().result !== null;
-            closeFilterMenu();
-            renderAll();
-          },
-        }, 'Clear all'),
-        h('button', {
-          class: 'btn btn-primary', type: 'button',
-          onclick: () => {
-            state().filters = draft;
-            state().presetId = 'custom';
-            state().stale = state().result !== null;
-            closeFilterMenu();
-            renderAll();
-          },
-        }, 'Apply filters'),
-      ),
-    );
+    const head = h('div', { class: 'scr-filter-head' });
+    const searchInput = h('input', { class: 'scr-filter-search-input', type: 'search', placeholder: 'Search', 'aria-label': 'Search filters' }) as HTMLInputElement;
+    const searchWrap = h('div', { class: 'scr-filter-search' }, h('span', { class: 'scr-filter-search-icon', html: FILTER_ICONS.search }), searchInput);
+    const menuBody = h('div', { class: 'scr-filter-body' });
+    const footer = h('div', { class: 'scr-filter-footer' });
+    const menu = h('div', { class: 'scr-filter-menu', role: 'dialog', 'aria-label': 'Filters' }, head, searchWrap, menuBody, footer);
     filterMenu = menu;
     document.body.append(menu);
-    const r = addFilterBtn.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))}px`;
-    menu.style.bottom = `${window.innerHeight - r.top + 6}px`;
-    menu.style.maxHeight = `${Math.max(200, r.top - 16)}px`;
+    addFilterBtn.setAttribute('aria-expanded', 'true');
+
+    const position = () => {
+      const r = addFilterBtn.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+      menu.style.bottom = `${Math.max(8, window.innerHeight - r.top + 6)}px`;
+      menu.style.maxHeight = `${Math.max(240, Math.min(560, r.top - 16))}px`;
+    };
+
+    const checkboxRow = (label: string, checked: boolean, onchange: (on: boolean) => void) => {
+      const input = h('input', { type: 'checkbox', checked }) as HTMLInputElement;
+      input.addEventListener('change', () => { onchange(input.checked); applyFilterEdit(); });
+      return h('label', { class: 'scr-check' }, input, h('span', {}, label));
+    };
+
+    const fieldRow = (def: FilterFieldDef, showCategory = false) =>
+      h('button', {
+        class: 'scr-filter-row', type: 'button',
+        onclick: () => { filterNav = { ...filterNav, category: def.category, field: def.id }; render(); },
+      },
+        h('span', { class: 'scr-filter-row-label' }, def.label,
+          showCategory ? h('span', { class: 'scr-filter-row-sub muted' }, FILTER_CATEGORIES.find((c) => c.id === def.category)?.label ?? '') : null),
+        fieldActive(def.id) ? h('span', { class: 'scr-filter-active-dot', title: 'Filter active' }) : null,
+        h('span', { class: 'scr-filter-chevron', html: FILTER_ICONS.chevron }),
+      );
+
+    const editorBody = (id: FilterField): HTMLElement[] => {
+      const f = state().filters;
+      const sources = screenerSources(kind, opts.activeSource());
+      if (id === 'watchlist') {
+        return [
+          checkboxRow('Kandle watchlist only', f.watchlistOnly, (on) => { f.watchlistOnly = on; }),
+          h('p', { class: 'scr-filter-note muted' }, 'Off scans All symbols from the selected exchanges.'),
+        ];
+      }
+      if (id === 'exchange') {
+        return [
+          ...sources.map((s) => checkboxRow(s.name, f.exchanges.includes(s.id), (on) => {
+            f.exchanges = on ? [...f.exchanges, s.id] : f.exchanges.filter((x) => x !== s.id);
+          })),
+          h('div', { class: 'scr-filter-editor-actions' },
+            h('button', { class: 'scr-link-btn', type: 'button', onclick: () => { f.exchanges = sources.map((s) => s.id); applyFilterEdit(); render(); } }, 'Select all'),
+            h('button', { class: 'scr-link-btn', type: 'button', onclick: () => { f.exchanges = []; applyFilterEdit(); render(); } }, 'Clear'),
+          ),
+        ];
+      }
+      if (id === 'marketType') {
+        return SCREENER_MARKETS[kind].map((m) => checkboxRow(MARKET_LABELS[m], f.marketTypes.includes(m), (on) => {
+          f.marketTypes = on ? [...f.marketTypes, m] : f.marketTypes.filter((x) => x !== m);
+        }));
+      }
+      if (id === 'quote' || id === 'base') {
+        const input = h('input', {
+          class: 'scr-input scr-input-wide', type: 'text',
+          value: id === 'quote' ? f.quote : f.base,
+          placeholder: id === 'quote' ? 'Any, e.g. USDT' : 'Any, e.g. BTC',
+          'aria-label': id === 'quote' ? 'Quote currency' : 'Base currency',
+        }) as HTMLInputElement;
+        input.addEventListener('input', () => {
+          if (id === 'quote') f.quote = input.value; else f.base = input.value;
+          applyFilterEdit();
+        });
+        return [h('label', { class: 'scr-field scr-field-stack' }, h('span', {}, id === 'quote' ? 'Quote currency contains' : 'Base / symbol contains'), input)];
+      }
+      const numeric = (label: string, key: 'priceMin' | 'priceMax' | 'changeMin' | 'changeMax' | 'volumeMin' | 'volRatioMin') => {
+        const input = h('input', {
+          class: 'scr-input scr-input-wide', type: 'number', step: 'any',
+          value: f[key] === null ? '' : String(f[key]), placeholder: 'Any', 'aria-label': label,
+        }) as HTMLInputElement;
+        input.addEventListener('input', () => {
+          f[key] = input.value.trim() === '' || Number.isNaN(Number(input.value)) ? null : Number(input.value);
+          applyFilterEdit();
+        });
+        return h('label', { class: 'scr-field scr-field-stack' }, h('span', {}, label), input);
+      };
+      if (id === 'price') return [numeric('Above or equal', 'priceMin'), numeric('Below or equal', 'priceMax')];
+      if (id === 'change') return [numeric('Above or equal (%)', 'changeMin'), numeric('Below or equal (%)', 'changeMax')];
+      if (id === 'volume') return [numeric('Above or equal', 'volumeMin')];
+      return [numeric('Above or equal (× 20-bar average)', 'volRatioMin')];
+    };
+
+    const render = () => {
+      const { category, field, query } = filterNav;
+      const q = query.trim().toLowerCase();
+      searchWrap.hidden = field !== null;
+      if (searchInput.value !== query) searchInput.value = query;
+
+      if (field) {
+        const def = FILTER_FIELDS.find((x) => x.id === field)!;
+        head.replaceChildren(
+          h('button', { class: 'scr-filter-back', type: 'button', 'aria-label': 'Back to filters', html: FILTER_ICONS.back,
+            onclick: () => { filterNav = { category: def.category, field: null, query: '' }; render(); } }),
+          h('span', { class: 'scr-filter-heading' }, def.label),
+        );
+        menuBody.replaceChildren(...editorBody(field));
+        footer.replaceChildren(
+          h('button', { class: 'scr-link-btn', type: 'button', onclick: () => { clearField(field); applyFilterEdit(); render(); } }, 'Reset'),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn btn-primary scr-filter-done', type: 'button', onclick: closeFilterMenu }, 'Done'),
+        );
+      } else if (category && !q) {
+        const cat = FILTER_CATEGORIES.find((c) => c.id === category)!;
+        head.replaceChildren(
+          h('button', { class: 'scr-filter-back', type: 'button', 'aria-label': 'Back to filter categories', html: FILTER_ICONS.back,
+            onclick: () => { filterNav = { category: null, field: null, query: '' }; render(); } }),
+          h('span', { class: 'scr-filter-heading' }, cat.label),
+        );
+        menuBody.replaceChildren(...FILTER_FIELDS.filter((x) => x.category === category).map((def) => fieldRow(def)));
+        footer.replaceChildren();
+      } else {
+        head.replaceChildren(h('span', { class: 'scr-filter-heading' }, 'Filters'));
+        if (q) {
+          const matches = FILTER_FIELDS.filter((x) => x.label.toLowerCase().includes(q));
+          menuBody.replaceChildren(...(matches.length ? matches.map((def) => fieldRow(def, true)) : [h('p', { class: 'scr-filter-note muted' }, 'No filters match.')]));
+        } else {
+          menuBody.replaceChildren(...FILTER_CATEGORIES.map((cat) => {
+            const fields = FILTER_FIELDS.filter((x) => x.category === cat.id);
+            const active = fields.filter((x) => fieldActive(x.id)).length;
+            return h('button', {
+              class: 'scr-filter-row scr-filter-category', type: 'button',
+              onclick: () => { filterNav = { category: cat.id, field: null, query: '' }; render(); },
+            },
+              h('span', { class: 'scr-filter-cat-icon', html: cat.icon }),
+              h('span', { class: 'scr-filter-row-label' }, cat.label),
+              active ? h('span', { class: 'scr-filter-active-count', title: `${active} active` }, String(active)) : null,
+              h('span', { class: 'scr-filter-count muted' }, String(fields.length)),
+              h('span', { class: 'scr-filter-chevron', html: FILTER_ICONS.chevron }),
+            );
+          }));
+        }
+        footer.replaceChildren(
+          h('button', { class: 'scr-link-btn', type: 'button', onclick: () => {
+            const keepWatchlist = state().filters.watchlistOnly;
+            state().filters = { ...defaultFilters(), watchlistOnly: keepWatchlist };
+            state().presetId = 'all';
+            state().stale = state().result !== null;
+            renderAll();
+            render();
+          } }, 'Clear all filters'),
+        );
+      }
+      position();
+    };
+    renderFilterMenu = render;
+    searchInput.addEventListener('input', () => {
+      filterNav = { ...filterNav, query: searchInput.value, field: null };
+      render();
+      searchInput.focus();
+    });
+    render();
+    position();
     document.addEventListener('pointerdown', onFilterDown, true);
+    document.addEventListener('keydown', onFilterKey, true);
+    if (!filterNav.field) searchInput.focus();
   }
-  addFilterBtn.addEventListener('click', openFilterMenu);
+  addFilterBtn.setAttribute('aria-haspopup', 'dialog');
+  addFilterBtn.setAttribute('aria-expanded', 'false');
+  addFilterBtn.addEventListener('click', () => openFilterMenu());
 
   // ------------------------------------------------------------------ resize
 

@@ -1,4 +1,5 @@
-/* One bottom window: Editor / Strategy / Screener tabs, like TradingView. */
+/* Bottom dock: Editor/Strategy and Screener are separate windows sharing
+   one compact bottom space, mutually exclusive. */
 
 .bottom-window {
   position: relative;
@@ -14,6 +15,10 @@
   display: none;
 }
 
+.bottom-window.bw-collapsed {
+  min-height: 0;
+}
+
 .bw-resize {
   position: absolute;
   top: -4px;
@@ -21,44 +26,47 @@
   right: 0;
   height: 8px;
   cursor: ns-resize;
-  z-index: 2;
+  z-index: 3;
+  touch-action: none;
 }
 
-.bw-head {
-  display: flex;
+.bw-collapsed .bw-resize {
+  display: none;
+}
+
+.bw-collapsed-bar {
+  display: none;
   align-items: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 0 8px 0 12px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 104px 0 12px;
 }
 
-.bw-tabs {
+.bw-collapsed .bw-collapsed-bar {
+  display: flex;
+}
+
+.bw-collapsed-label {
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 650;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.bw-controls {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  z-index: 4;
   display: flex;
   gap: 2px;
 }
 
-.bw-tab {
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-weight: 600;
-  padding: 6px 12px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.bw-tab:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.bw-tab.active {
-  color: var(--text);
-  box-shadow: inset 0 -2px 0 var(--accent);
-  border-radius: 6px 6px 0 0;
+.bw-icon-btn {
+  width: 30px;
+  height: 30px;
 }
 
 .bw-body {
@@ -68,7 +76,12 @@
   flex-direction: column;
 }
 
-/* Tab modules fill the window; the shell owns height, resize and close. */
+.bw-collapsed .bw-body {
+  display: none;
+}
+
+/* Window modules fill the dock; the dock owns height, resize and close.
+   Their own headers stay, padded clear of the dock controls. */
 .bw-body > .script-panel,
 .bw-body > .screener-panel {
   height: auto !important;
@@ -78,10 +91,31 @@
 }
 
 .bw-body .sp-resize,
-.bw-body .sp-tabs,
 .bw-body .sp-close,
 .bw-body .scr-resize,
-.bw-body .scr-close,
-.bw-body .scr-title {
+.bw-body .scr-close {
   display: none;
+}
+
+.bw-body .sp-head {
+  height: 34px;
+  padding-right: 104px;
+}
+
+.bw-body .scr-head {
+  min-height: 34px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-right: 104px;
+}
+
+.bw-body .scr-tools {
+  padding-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .bw-body .sp-head {
+    height: auto;
+    min-height: 34px;
+  }
 }

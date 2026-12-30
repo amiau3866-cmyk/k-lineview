@@ -4,6 +4,7 @@ import { TOPBAR_STEPS, planTopbar, type TopbarItemId, type TopbarSizes } from '.
 const items = (width: number, overrides: Partial<Record<TopbarItemId, number>> = {}): TopbarSizes['items'] => ({
   chartType: width,
   indicators: width,
+  screener: width,
   scripts: width,
   compare: width,
   alerts: width,
@@ -16,7 +17,6 @@ const items = (width: number, overrides: Partial<Record<TopbarItemId, number>> =
   share: width,
   shortcuts: width,
   theme: width,
-  screener: width,
   ...overrides,
 });
 
@@ -46,7 +46,7 @@ describe('planTopbar', () => {
     const plan = planTopbar({ ...TABLET, available: 768 });
     expect(plan.compactTimeframes).toBe(false);
     expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist', 'chartType']);
-    expect(plan.overflow).not.toContain('scripts');
+    expect(plan.overflow).not.toContain('screener');
   });
 
   it.each([375, 390])('keeps the symbol, a timeframe dropdown and Indicators on a %ipx phone', (available) => {
@@ -74,7 +74,7 @@ describe('planTopbar', () => {
     const plan = planTopbar({ available: 500, withLabels: 1200, iconsOnly: 1080, items: items(40), timeframes: 200, more: 40 });
     expect(plan.compactTimeframes).toBe(true);
     expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist']);
-    expect(plan.overflow).not.toContain('scripts');
+    expect(plan.overflow).not.toContain('screener');
   });
 
   it('removes the More button when every button comes back', () => {
