@@ -1,4 +1,7 @@
 import { registerOverlay, type OverlayFigure } from 'klinecharts';
+import { trendLineFigures, type TrendLineData } from './trendLine';
+
+export type { TrendLineData } from './trendLine';
 
 export interface DrawingTool {
   /** Chart engine overlay name. */
@@ -61,6 +64,17 @@ let registered = false;
 export function registerCustomOverlays(): void {
   if (registered) return;
   registered = true;
+
+  // Trend line: same as the engine's segment, plus a midpoint marker that shows
+  // on hover; clicking it pins the midpoint on/off for that line (persisted).
+  registerOverlay<TrendLineData>({
+    name: 'segment',
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ coordinates, overlay }) => trendLineFigures(coordinates, overlay.extendData),
+  });
 
   registerOverlay({
     name: 'rectangle',

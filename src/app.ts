@@ -6,7 +6,7 @@ import { barsForHistoryRange, DEFAULT_HISTORY_RANGE, type HistoryRangeId } from 
 import { createScreenerPanel, type ScreenerPanel } from './screener/panel';
 import type { ScreenerKind } from './screener/logic';
 import { getIndicatorDef, registerCustomIndicators } from './chart/indicators';
-import { DRAWING_TOOLS, registerCustomOverlays } from './chart/overlays';
+import { DRAWING_TOOLS, registerCustomOverlays, type TrendLineData } from './chart/overlays';
 import { CHART_TYPE_LABELS, nextChartType, parseChartStyleChange, type ChartStyle } from './chart/chartStyle';
 import { applyChartType, applyPriceScale, registerChartTypes } from './chart/chartStyleRender';
 import { compactLegend, NARROW_CHART } from './chart/compactLegend';
@@ -91,6 +91,12 @@ export class App {
   private meta: SymbolMeta | null = null;
   private indicators: ActiveIndicator[] = [];
   private selectedDrawing: string | null = null;
+  /** Cmd (Mac) / Ctrl (Windows) held: dragging a drawing clones it, TradingView style. */
+  private cloneModifier = false;
+  /** Snapshot taken when a clone-drag starts; the copy is left at the original place on first move. */
+  private pendingClone: { id: string; name: string; points: Array<{ timestamp?: number; value?: number; dataIndex?: number }>; extendData: unknown; styles: unknown } | null = null;
+  /** A drag just ended, so the click that follows must not toggle the midpoint. */
+  private suppressMidClickUntil = 0;
   private pendingDrawing: string | null = null;
   private activeTool: string | null = null;
   private magnet = false;
@@ -235,6 +241,7 @@ export class App {
     this.restoreDrawings();
     this.updateHeader();
     this.bindKeys();
+    this.bindCloneModifier();
     this.exposeForAutomation();
     this.initScripts();
     this.features.start();
@@ -572,15 +579,82 @@ export class App {
 
   // ---------------------------------------------------------------- drawings
 
+  /** Tracks Cmd/Ctrl for clone-drag; overlay events carry no modifier state. */
+  private bindCloneModifier(): void {
+    window.addEventListener('pointerdown', (e) => {
+      this.cloneModifier = e.metaKey || e.ctrlKey;
+    }, true);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Meta' || e.key === 'Control') this.cloneModifier = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'Meta' || e.key === 'Control') this.cloneModifier = false;
+    });
+    window.addEventListener('blur', () => {
+      this.cloneModifier = false;
+    });
+  }
+
   private overlayHandlers() {
     return {
       onDrawEnd: (e: OverlayEvent<unknown>) => {
         void this.finishDrawing(e.overlay);
       },
-      onPressedMoveStart: () => this.vpan?.setOverlayBusy(true),
+      onPressedMoveStart: (e: OverlayEvent<unknown>) => {
+        this.vpan?.setOverlayBusy(true);
+        // Clone-drag: snapshot now, leave a copy at the original place on first
+        // move, and let the pressed drawing be the clone that drags (selected).
+        if (this.cloneModifier && e.overlay.groupId === DRAWINGS_GROUP && e.overlay.currentStep === -1) {
+          this.pendingClone = {
+            id: e.overlay.id,
+            name: e.overlay.name,
+            points: e.overlay.points.map((pt) => ({ ...pt })),
+            extendData: e.overlay.extendData ? { ...(e.overlay.extendData as Record<string, unknown>) } : undefined,
+            styles: e.overlay.styles ?? undefined,
+          };
+        }
+      },
+      onPressedMoving: (e: OverlayEvent<unknown>) => {
+        this.suppressMidClickUntil = Date.now() + 350;
+        const pending = this.pendingClone;
+        if (!pending || pending.id !== e.overlay.id) return;
+        this.pendingClone = null;
+        this.chart.createOverlay({
+          name: pending.name,
+          groupId: DRAWINGS_GROUP,
+          points: pending.points,
+          extendData: pending.extendData,
+          styles: pending.styles as never,
+          mode: this.magnet ? 'weak_magnet' : 'normal',
+          ...this.overlayHandlers(),
+        });
+        this.selectedDrawing = e.overlay.id;
+        this.updateDrawbar();
+      },
       onPressedMoveEnd: () => {
         this.vpan?.setOverlayBusy(false);
+        this.pendingClone = null;
         this.saveDrawings();
+      },
+      onMouseEnter: (e: OverlayEvent<unknown>) => {
+        if (e.overlay.name !== 'segment') return;
+        const data = (e.overlay.extendData ?? {}) as TrendLineData;
+        if (!data._midHover) this.chart.overrideOverlay({ id: e.overlay.id, extendData: { ...data, _midHover: true } });
+      },
+      onMouseLeave: (e: OverlayEvent<unknown>) => {
+        if (e.overlay.name !== 'segment') return;
+        const data = (e.overlay.extendData ?? {}) as TrendLineData;
+        if (data._midHover) this.chart.overrideOverlay({ id: e.overlay.id, extendData: { ...data, _midHover: false } });
+      },
+      onClick: (e: OverlayEvent<unknown>) => {
+        // Clicking the midpoint marker pins it always shown / back to hover-only.
+        if (e.overlay.name !== 'segment' || e.figure?.key !== 'midpoint') return;
+        if (Date.now() < this.suppressMidClickUntil) return;
+        const data = (e.overlay.extendData ?? {}) as TrendLineData;
+        const next = !data.midpointAlways;
+        this.chart.overrideOverlay({ id: e.overlay.id, extendData: { ...data, midpointAlways: next } });
+        this.saveDrawings();
+        this.toast(next ? 'Trend line midpoint always shown' : 'Trend line midpoint on hover only');
       },
       onRemoved: (e: OverlayEvent<unknown>) => {
         if (this.selectedDrawing === e.overlay.id) this.selectedDrawing = null;
@@ -693,6 +767,7 @@ export class App {
         };
         const text = (o.extendData as { text?: string } | undefined)?.text;
         if (text) record.text = text;
+        if ((o.extendData as TrendLineData | undefined)?.midpointAlways) record.midpoint = true;
         return record;
       });
   }
@@ -721,7 +796,7 @@ export class App {
         name: r.name,
         groupId: DRAWINGS_GROUP,
         points: r.points,
-        extendData: r.text ? { text: r.text } : undefined,
+        extendData: r.text || r.midpoint ? { ...(r.text ? { text: r.text } : {}), ...(r.midpoint ? { midpointAlways: true } : {}) } : undefined,
         mode: this.magnet ? ('weak_magnet' as const) : ('normal' as const),
         ...handlers,
       })),
@@ -921,6 +996,8 @@ export class App {
       ['Alt+1 ... Alt+8', 'Timeframes 1m to 1W'],
       ...DRAWING_TOOLS.filter((t) => t.shortcut).map((t): [string, string] => [shortcutLabel(t.shortcut!), t.label]),
       ['Alt+M', 'Magnet on or off'],
+      ['Cmd/Ctrl + drag drawing', 'Clone the drawing'],
+      ['Click trend line midpoint', 'Pin midpoint always shown / hover only'],
       ['Alt+C', 'Next chart type'],
       ['Delete / Backspace', 'Delete selected drawing'],
       ['Double click a note', 'Edit note text'],

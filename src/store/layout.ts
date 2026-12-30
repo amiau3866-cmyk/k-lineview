@@ -23,6 +23,8 @@ export interface DrawingRecord {
   name: string;
   points: DrawingPoint[];
   text?: string;
+  /** Trend line midpoint pinned always shown. */
+  midpoint?: boolean;
 }
 
 export interface Layout {
@@ -117,6 +119,7 @@ export function sanitizeDrawings(raw: unknown): DrawingRecord[] {
     if (points.length === 0) continue;
     const record: DrawingRecord = { name: r.name, points };
     if (typeof r.text === 'string') record.text = r.text;
+    if (r.midpoint === true) record.midpoint = true;
     out.push(record);
   }
   return out;
