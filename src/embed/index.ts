@@ -15,7 +15,7 @@ import { createDataLoader } from '../chart/loader';
 import { CompareController } from '../compare/controller';
 import { SeriesFeeds } from '../data/feeds';
 import { registerCustomOverlays } from '../chart/overlays';
-import { displayName } from '../data/search';
+import { fullName } from '../data/search';
 import { findSource, getSource } from '../data/sources';
 import { getTimeframe } from '../data/timeframes';
 import type { Candle, SymbolMeta } from '../data/types';
@@ -247,7 +247,7 @@ export async function startEmbed(root: HTMLElement, params: EmbedParams): Promis
   if (scripts > 0) note(`${plural(scripts, 'script')} in this link did not run. ${SCRIPTS_NOT_RUN}`);
 
   const onPrice = (candle: Candle, meta: SymbolMeta | null) => {
-    if (meta) name.textContent = displayName(meta);
+    if (meta) name.textContent = fullName(meta);
     const change = candle.open ? ((candle.close - candle.open) / candle.open) * 100 : 0;
     price.className = `em-price ${change >= 0 ? 'up' : 'down'}`;
     price.textContent = `${candle.close.toFixed(meta?.pricePrecision ?? 2)} ${change >= 0 ? '+' : ''}${change.toFixed(2)}%`;

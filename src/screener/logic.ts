@@ -15,7 +15,9 @@ import { compileScript, type RequestFeeds, type ResolvedRequest } from '../scrip
 import { sanitizeScripts, type ScriptRecord } from '../script/persist';
 import { periodOf, requestKey } from '../script/security';
 import { APP } from '../config';
-import { YAHOO_PROXY } from '../data/yahoo';
+import { fetchBursaRoster } from '../data/yahoo';
+
+export { fetchBursaRoster };
 
 export type ScreenerKind = 'stock' | 'crypto' | 'pine';
 
@@ -559,26 +561,6 @@ export interface ScanOptions {
   alive?: () => boolean;
 }
 
-interface BursaRosterRow { name: string; code: string; price: number; changePct: number; volume: number }
-
-/**
- * Full Bursa roster (name/code/price/change/volume) from the KLSE Screener
- * table via our Cloudflare proxy, so Stock Screener is not limited to the
- * Yahoo popular list. Volume in the table is lots; converted to shares.
- */
-export async function fetchBursaRoster(fetchFn: typeof fetch = (input, init) => fetch(input, init)): Promise<BursaRosterRow[]> {
-  const res = await fetchFn(`${YAHOO_PROXY}/bursa-roster`, { headers: { Accept: 'application/json' } });
-  if (!res.ok) throw new Error(`Bursa roster HTTP ${res.status}`);
-  const json = (await res.json()) as { rows?: unknown };
-  if (!Array.isArray(json.rows)) throw new Error('Bursa roster returned no rows');
-  return json.rows.flatMap((r) => {
-    const row = r as Partial<BursaRosterRow>;
-    return typeof row.code === 'string' && /^\d{4}$/.test(row.code)
-      ? [{ name: String(row.name ?? row.code), code: row.code, price: Number(row.price) || 0, changePct: Number(row.changePct) || 0, volume: Number(row.volume) || 0 }]
-      : [];
-  });
-}
-
 /**
  * Builds the candidate list, fetches ~100 closed bars for at most SCAN_LIMIT symbols
  * with limited concurrency, and returns matching rows plus honest counts and errors.
@@ -663,7 +645,7 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
           source,
           meta: {
             symbol: `${r.code}.KL`, base: r.code, quote: 'MYR', pricePrecision: 3, volumePrecision: 0,
-            market: 'stock' as const, name: `${r.name} — ${r.code}`, exchange: 'Bursa Malaysia',
+            market: 'stock' as const, name: r.name, exchange: 'Bursa Malaysia',
           },
         }))
         .filter((c) => passesSecurityFilters(c.meta, filters));

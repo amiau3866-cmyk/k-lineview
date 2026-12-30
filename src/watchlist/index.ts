@@ -7,6 +7,7 @@ import type { SymbolMeta } from '../data/types';
 import type { PaneHandle } from '../layout/pane';
 import type { KeyValueStorage } from '../store/layout';
 import { createSymbolSearch } from '../ui/symbolSearch';
+import { fullName } from '../data/search';
 import { WatchlistController } from './controller';
 import { NotesStore } from './notes';
 import { createWatchlistPanel } from './panel';
@@ -59,6 +60,14 @@ export function createWatchlist(deps: WatchlistDeps) {
     },
     search: () => search.open(),
     sourceName: (id) => source(id)?.name ?? id,
+    labelFor: async (item) => {
+      const s = source(item.source);
+      const cached = s ? cachedSymbols(s, deps.storage)?.find((m) => m.symbol === item.symbol) : undefined;
+      if (cached?.name) return fullName(cached);
+      // Bursa counters outside the popular list get their name from Yahoo/roster.
+      if (item.source === 'yahoo-bursa') return fullName(await deps.metaFor(item.source, item.symbol));
+      return cached ? fullName(cached) : item.symbol;
+    },
     precision: (item) => {
       const s = source(item.source);
       return s ? cachedSymbols(s, deps.storage)?.find((m) => m.symbol === item.symbol)?.pricePrecision : undefined;

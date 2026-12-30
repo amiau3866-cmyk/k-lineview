@@ -186,15 +186,22 @@ describe('runScan watchlist fallback', () => {
   });
 });
 
-describe('top Screener menu', () => {
-  it('uses main-bundle popover classes, not the lazy panel CSS', async () => {
+describe('top Screener button', () => {
+  it('opens the window directly like Scripts, no dropdown menu', async () => {
     const { readFileSync } = await import('node:fs');
     const app = readFileSync(new URL('../src/app.ts', import.meta.url), 'utf8');
-    const panelCss = readFileSync(new URL('../src/screener/screener.css', import.meta.url), 'utf8');
-    // The panel chunk loads only after a menu pick; if the menu relied on
-    // its CSS the first click would show an unpositioned menu at page end.
-    expect(app).toContain("class: 'popover tb-menu scr-menu'");
-    expect(panelCss).not.toContain('.scr-menu');
+    const panel = readFileSync(new URL('../src/screener/panel.ts', import.meta.url), 'utf8');
+    // Stock/Crypto/Pine selection lives inside the window; the top button
+    // is a plain tb-btn with the radar icon and an active/pressed state.
+    expect(app).not.toContain('scr-menu');
+    expect(app).not.toContain('toggleScreenerMenu');
+    expect(app).toContain("dataset: { action: 'screener' }");
+    expect(app).toContain('onclick: () => this.toggleScreener()');
+    expect(app).toContain('ICONS.radar');
+    // Last-used kind is remembered, including inside-window switches.
+    expect(app).toContain('screener-kind');
+    expect(app).toContain('onKindChange: (kind) => this.rememberScreenerKind(kind)');
+    expect(panel).toContain('opts.onKindChange?.(kind)');
   });
 });
 

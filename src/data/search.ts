@@ -47,3 +47,12 @@ export function displayName(meta: SymbolMeta): string {
   if (meta.market === 'stock' || meta.market === 'etf' || meta.market === 'index' || !meta.quote) return meta.base;
   return `${meta.base}/${meta.quote}`;
 }
+
+/** Code + company name for stocks/ETFs/indices: "1155 · MAYBANK — Malayan Banking". Pairs keep displayName. */
+export function fullName(meta: SymbolMeta): string {
+  const label = displayName(meta);
+  if (!(meta.market === 'stock' || meta.market === 'etf' || meta.market === 'index')) return label;
+  // Roster metas once carried "NAME — 1155"; the code is already the label.
+  const name = meta.name?.replace(new RegExp(`\\s*[—-]\\s*${meta.base}$`), '').trim();
+  return name && name !== label ? `${label} · ${name}` : label;
+}

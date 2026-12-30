@@ -38,6 +38,8 @@ export interface ScreenerPanelOptions {
   onPick: (sourceId: string, meta: SymbolMeta) => void;
   toast: (message: string, kind?: 'info' | 'error') => void;
   onVisibilityChange?: (open: boolean) => void;
+  /** Inside Stock/Crypto/Pine switch, so the top button reopens the last-used kind. */
+  onKindChange?: (kind: ScreenerKind) => void;
   onCloseRequest?: () => void;
 }
 
@@ -1010,6 +1012,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       closeFilterMenu();
       closeMoreMenu();
       kind = next;
+      opts.onKindChange?.(kind);
       if (kind === 'pine') strategies = loadSavedStrategies(opts.storage);
       root.hidden = false;
       renderAll();

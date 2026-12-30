@@ -29,7 +29,7 @@ import { createIndicatorPanel, type ActiveIndicator } from './ui/indicatorPanel'
 import { createChartStyleControl } from './ui/chartStyleMenu';
 import { createTopbarFit, type TopbarFit } from './ui/topbarFit';
 import { createFeatures, type Features } from './features';
-import { displayName } from './data/search';
+import { displayName, fullName } from './data/search';
 import { keyStore } from './data/keys';
 import { createDataSourcesButton } from './ui/dataSources';
 import { ScriptManager, scriptApi } from './script/manager';
@@ -138,7 +138,6 @@ export class App {
   private screenerKind: ScreenerKind = 'crypto';
   private bottom: BottomDock | null = null;
   private screenerBtn: HTMLButtonElement | null = null;
-  private screenerMenu: HTMLElement | null = null;
   private bottomSeq = 0;
   private loadedInfoText = '';
 
@@ -151,6 +150,8 @@ export class App {
   ) {
     this.store = new LayoutStore(storage);
     this.layout = this.store.loadLayout();
+    const lastKind = storage.getItem(`${APP.id}:screener-kind`);
+    if (lastKind === 'stock' || lastKind === 'crypto' || lastKind === 'pine') this.screenerKind = lastKind;
     this.symbolSearch = createSymbolSearch({
       storage,
       currentSource: () => this.layout.source,
@@ -286,24 +287,15 @@ export class App {
     this.el.symbolBtn.addEventListener('click', () => this.symbolSearch.open());
     this.el.themeBtn.addEventListener('click', () => this.toggleTheme());
 
+    // Like the Scripts button: no dropdown, click opens the window on the
+    // last-used screener; Stock/Crypto/Pine selection lives inside it.
     const screenerBtn = h(
       'button',
-      { class: 'tb-btn', title: 'Screener: Stock, Crypto or Pine', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
-      h('span', { html: ICONS.radar }),
+      { class: 'tb-btn', dataset: { action: 'screener' }, title: 'Screener', 'aria-pressed': 'false', onclick: () => this.toggleScreener() },
+      h('span', { class: 'tb-icon', html: ICONS.radar }),
       h('span', { class: 'tb-label' }, 'Screener'),
-      h('span', { 'aria-hidden': 'true' }, '▾'),
     );
-    // Main-bundle popover classes: the panel (and its CSS) lazy-loads only
-    // after a menu item is picked, so the menu itself must not depend on it.
-    const screenerMenu = h('div', { class: 'popover tb-menu scr-menu', role: 'menu', 'aria-label': 'Screener', hidden: true },
-      h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', onclick: () => this.openScreener('stock') }, 'Stock Screener'),
-      h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', onclick: () => this.openScreener('crypto') }, 'Crypto Screener'),
-      h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', onclick: () => this.openScreener('pine') }, 'Pine Screener'),
-    );
-    document.body.append(screenerMenu);
     this.screenerBtn = screenerBtn;
-    this.screenerMenu = screenerMenu;
-    screenerBtn.addEventListener('click', () => this.toggleScreenerMenu(screenerBtn));
     const indicatorsBtn = h(
       'button',
       { class: 'tb-btn', dataset: { action: 'indicators' }, title: 'Indicators (/)', onclick: () => this.indicatorPanel.open() },
@@ -342,7 +334,7 @@ export class App {
     topbar.append(this.topbar.more);
     this.topbar.add(
       { id: 'chartType', el: this.styleControl.button, run: (anchor) => this.styleControl.open(anchor) },
-      { id: 'screener', el: screenerBtn, run: (anchor) => this.toggleScreenerMenu(anchor) },
+      { id: 'screener', el: screenerBtn },
       { id: 'indicators', el: indicatorsBtn },
       { id: 'compare', el: this.comparePanel.button },
       { id: 'image', el: imageBtn },
@@ -399,7 +391,7 @@ export class App {
     const source = getSource(this.layout.source);
     this.el.symbolBtn.replaceChildren(
       h('span', { html: ICONS.search, class: 'symbol-icon' }),
-      h('span', { class: 'symbol-name' }, this.meta ? displayName(this.meta) : this.layout.symbol),
+      h('span', { class: 'symbol-name' }, this.meta ? fullName(this.meta) : this.layout.symbol),
       h('span', { class: 'symbol-source muted' }, source.name),
     );
     const allowed = this.allowedTimeframes();
@@ -480,29 +472,6 @@ export class App {
     this.updateHeader();
   }
 
-  private toggleScreenerMenu(anchor: HTMLElement): void {
-    const menu = this.screenerMenu;
-    if (!menu) return;
-    if (!menu.hidden) {
-      menu.hidden = true;
-      this.screenerBtn?.setAttribute('aria-expanded', 'false');
-      return;
-    }
-    menu.hidden = false;
-    this.screenerBtn?.setAttribute('aria-expanded', 'true');
-    const r = anchor.getBoundingClientRect();
-    menu.style.top = `${r.bottom + 6}px`;
-    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))}px`;
-    const onDown = (e: PointerEvent) => {
-      if (!menu.contains(e.target as Node) && !anchor.contains(e.target as Node)) {
-        menu.hidden = true;
-        this.screenerBtn?.setAttribute('aria-expanded', 'false');
-        document.removeEventListener('pointerdown', onDown, true);
-      }
-    };
-    document.addEventListener('pointerdown', onDown, true);
-  }
-
   // ---------------------------------------------------------------- bottom windows
 
   /** Bottom dock for the separate Editor/Strategy and Screener windows. */
@@ -521,7 +490,9 @@ export class App {
     const open = this.bottom?.isOpen() ?? false;
     const kind = this.bottom?.activeKind();
     this.scriptsBtn.classList.toggle('active', open && kind === 'scripts');
+    this.scriptsBtn.setAttribute('aria-pressed', String(open && kind === 'scripts'));
     this.screenerBtn?.classList.toggle('active', open && kind === 'screener');
+    this.screenerBtn?.setAttribute('aria-pressed', String(open && kind === 'screener'));
   }
 
   private closeBottom(): void {
@@ -542,7 +513,7 @@ export class App {
     bottom.show(tab === 'screener' ? 'screener' : 'scripts', tab === 'screener' ? 'Screener' : tab === 'strategy' ? 'Strategy' : 'Editor');
     this.updateBottomButtons();
     if (tab === 'screener') {
-      if (opts.kind) this.screenerKind = opts.kind;
+      if (opts.kind) this.rememberScreenerKind(opts.kind);
       this.scriptPanel?.close();
       const panel = await this.loadScreenerPanel();
       if (seq !== this.bottomSeq) return;
@@ -572,6 +543,7 @@ export class App {
         onPick: (sourceId, meta) => this.setSymbol(sourceId, meta),
         toast: (m, k) => this.toast(m, k),
         onVisibilityChange: () => this.updateBottomButtons(),
+        onKindChange: (kind) => this.rememberScreenerKind(kind),
         onCloseRequest: () => this.closeBottom(),
       });
       this.ensureBottom().body.append(panel.root);
@@ -581,11 +553,27 @@ export class App {
     return this.screenerLoading;
   }
 
-  /** Opens the Screener window (Stock, Crypto or Pine); first open of each scans once. */
-  openScreener(kind: ScreenerKind): void {
-    if (this.screenerMenu) this.screenerMenu.hidden = true;
-    this.screenerBtn?.setAttribute('aria-expanded', 'false');
+  private rememberScreenerKind(kind: ScreenerKind): void {
+    this.screenerKind = kind;
+    try {
+      this.storage.setItem(`${APP.id}:screener-kind`, kind);
+    } catch {
+      // storage full or blocked; last selection is a convenience only
+    }
+  }
+
+  /** Opens the Screener window on the given or last-used kind; first open of each scans once. */
+  openScreener(kind: ScreenerKind = this.screenerKind): void {
     void this.activateBottom('screener', { kind });
+  }
+
+  /** Screener button toggles its window when front, like Scripts; otherwise opens last-used kind. */
+  toggleScreener(): void {
+    if (this.bottom?.isOpen() && this.bottom.activeKind() === 'screener') {
+      this.closeBottom();
+      return;
+    }
+    this.openScreener();
   }
 
   setTimeframe(id: TimeframeId): void {

@@ -87,6 +87,44 @@ describe('Yahoo Bursa source', () => {
     expect(calls).toBe(0);
   });
 
+  it('search by code keeps Yahoo company name over the nameless direct row', async () => {
+    const source = new YahooBursaSource({
+      fetch: async (url) => {
+        if (!url.includes('/v1/finance/search')) throw new TypeError('Failed to fetch');
+        return new Response(JSON.stringify({ quotes: [
+          { symbol: '0216.KL', exchange: 'KLS', quoteType: 'EQUITY', shortname: 'SPRING', longname: 'Spring Art Holdings Berhad' },
+        ] }), { status: 200 });
+      },
+    });
+    const found = await source.search('0216');
+    expect(found[0]).toMatchObject({ symbol: '0216.KL', name: 'Spring Art Holdings Berhad' });
+    const meta = await source.getSymbol('0216');
+    expect(meta?.name).toBe('Spring Art Holdings Berhad');
+  });
+
+  it('getSymbol falls back to the Bursa roster counter name', async () => {
+    const source = new YahooBursaSource({
+      fetch: async (url) => {
+        if (url.includes('/bursa-roster')) {
+          return new Response(JSON.stringify({ rows: [{ name: 'CAPITALA', code: '5099', price: 0.195, changePct: -4.9, volume: 17811300 }] }), { status: 200 });
+        }
+        if (url.includes('/v1/finance/search')) return new Response(JSON.stringify({ quotes: [] }), { status: 200 });
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    expect((await source.getSymbol('5099'))?.name).toBe('CAPITALA');
+    // Search API down: direct code row still gets the roster name.
+    const down = new YahooBursaSource({
+      fetch: async (url) => {
+        if (url.includes('/bursa-roster')) {
+          return new Response(JSON.stringify({ rows: [{ name: 'CAPITALA', code: '5099', price: 0.195, changePct: -4.9, volume: 17811300 }] }), { status: 200 });
+        }
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    expect((await down.search('5099'))[0]).toMatchObject({ symbol: '5099.KL', name: 'CAPITALA' });
+  });
+
   it('search by code works even when every proxy is down', async () => {
     const source = new YahooBursaSource({ fetch: async () => { throw new TypeError('Failed to fetch'); } });
     const found = await source.search('1155');

@@ -104,6 +104,44 @@ export function parseYahooSearch(json: unknown): SymbolMeta[] {
   return out;
 }
 
+export interface BursaRosterRow { name: string; code: string; price: number; changePct: number; volume: number }
+
+let rosterCache: Promise<BursaRosterRow[]> | null = null;
+
+/**
+ * Full Bursa roster (counter name/code/price/change/volume) from the KLSE
+ * Screener table via our Cloudflare proxy. Cached for the page session;
+ * a failed fetch clears the cache so the next caller retries.
+ */
+export function fetchBursaRoster(fetchFn: FetchLike = (input, init) => fetch(input, init)): Promise<BursaRosterRow[]> {
+  rosterCache ??= (async () => {
+    const res = await fetchFn(`${YAHOO_PROXY}/bursa-roster`, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`Bursa roster HTTP ${res.status}`);
+    const json = (await res.json()) as { rows?: unknown };
+    if (!Array.isArray(json.rows)) throw new Error('Bursa roster returned no rows');
+    return json.rows.flatMap((r) => {
+      const row = r as Partial<BursaRosterRow>;
+      return typeof row.code === 'string' && /^\d{3,4}$/.test(row.code)
+        ? [{ name: String(row.name ?? row.code), code: row.code, price: Number(row.price) || 0, changePct: Number(row.changePct) || 0, volume: Number(row.volume) || 0 }]
+        : [];
+    });
+  })().catch((error: unknown) => {
+    rosterCache = null;
+    throw error;
+  });
+  return rosterCache;
+}
+
+/** Counter name for a Bursa code from the roster, e.g. "5099" -> "CAPITALA". */
+export async function bursaRosterName(code: string, fetchFn?: FetchLike): Promise<string | undefined> {
+  try {
+    const rows = await fetchBursaRoster(fetchFn);
+    return rows.find((r) => r.code === code)?.name;
+  } catch {
+    return undefined;
+  }
+}
+
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
 
 /** Chart API payload -> candles. Null bars dropped; daily/weekly stamped at UTC midnight of the MYT date. */
@@ -235,10 +273,18 @@ export class YahooBursaSource implements DataSource {
         `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=20&newsCount=0`,
       );
       const found = parseYahooSearch(json);
-      const merged = [...directMeta, ...found, ...local];
-      return merged.filter((s, i) => merged.findIndex((x) => x.symbol === s.symbol) === i);
+      // A nameless direct-code row must not shadow Yahoo's named row.
+      const merged = [...found, ...directMeta, ...local];
+      const deduped = merged.filter((s, i) => merged.findIndex((x) => x.symbol === s.symbol) === i);
+      // Direct code first when the query is that code.
+      return directMeta.length > 0
+        ? [...deduped.filter((s) => s.symbol === direct), ...deduped.filter((s) => s.symbol !== direct)]
+        : deduped;
     } catch {
       // Search API down via proxies: direct code entry and popular names still work.
+      if (directMeta[0] && !directMeta[0].name) {
+        directMeta[0] = { ...directMeta[0], name: await bursaRosterName(direct.replace(/\.KL$/, ''), this.fetchFn) };
+      }
       const merged = [...directMeta, ...local];
       if (merged.length > 0) return merged;
       throw new ProviderError('Yahoo search unreachable — try typing the Bursa code directly, e.g. 1155', 'network');
@@ -247,10 +293,18 @@ export class YahooBursaSource implements DataSource {
 
   async getSymbol(symbol: string): Promise<SymbolMeta | null> {
     const normalized = normalizeYahooSymbol(symbol);
-    return YAHOO_POPULAR.find((s) => s.symbol === normalized)
-      ?? (/^\d{3,4}\.KL$/.test(normalized) || normalized === '^KLSE'
-        ? meta(normalized, undefined, normalized === '^KLSE' ? 'index' : 'stock')
-        : null);
+    const popular = YAHOO_POPULAR.find((s) => s.symbol === normalized);
+    if (popular) return popular;
+    if (normalized === '^KLSE') return meta(normalized, 'FTSE Bursa Malaysia KLCI', 'index');
+    if (!/^\d{3,4}\.KL$/.test(normalized)) return null;
+    // Company name: Yahoo search longname first, roster counter name as
+    // fallback, so the chart header is never a bare code when either answers.
+    const code = normalized.replace(/\.KL$/, '');
+    const fromSearch = await Promise.race([
+      this.search(code).then((rows) => rows.find((r) => r.symbol === normalized)?.name).catch(() => undefined),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3000)),
+    ]);
+    return meta(normalized, fromSearch ?? (await bursaRosterName(code, this.fetchFn)));
   }
 
   async fetchCandles(symbol: string, timeframe: TimeframeId, options: FetchCandlesOptions = {}): Promise<Candle[]> {

@@ -29,6 +29,8 @@ export interface WatchlistPanelOptions {
   /** Opens symbol search; the pick is added to the watchlist. */
   search: () => void;
   sourceName: (id: string) => string;
+  /** Row label, e.g. "1155 · MAYBANK — Malayan Banking" for Bursa counters. */
+  labelFor?: (item: WatchItem) => Promise<string>;
   /** Tick size of a symbol when its source's symbol list is cached. */
   precision: (item: WatchItem) => number | undefined;
   toast: (message: string, kind?: 'info' | 'error') => void;
@@ -36,6 +38,7 @@ export interface WatchlistPanelOptions {
 
 interface RowCells {
   row: HTMLElement;
+  sym: HTMLElement;
   last: HTMLElement;
   pct: HTMLElement;
   abs: HTMLElement;
@@ -145,6 +148,14 @@ export function createWatchlistPanel(options: WatchlistPanelOptions) {
     const pct = h('span', { class: 'wl-pct' });
     const abs = h('span', { class: 'wl-abs' });
     const grip = h('span', { class: 'wl-grip', title: 'Drag to reorder', html: GRIP_ICON });
+    const sym = h('span', { class: 'wl-sym' }, item.symbol);
+    // Code + company name once metadata resolves (Bursa roster fallback).
+    void options.labelFor?.(item).then((label) => {
+      if (label && label !== item.symbol) {
+        sym.textContent = label;
+        sym.title = label;
+      }
+    }).catch(() => undefined);
     const row = h(
       'li',
       {
@@ -178,7 +189,7 @@ export function createWatchlistPanel(options: WatchlistPanelOptions) {
           type: 'button',
           title: `Open ${item.symbol}. Alt+Up and Alt+Down move it, Delete removes it.`,
         },
-        h('span', { class: 'wl-sym' }, item.symbol),
+        sym,
         h('span', { class: 'wl-src muted' }, options.sourceName(item.source)),
       ),
       last,
@@ -192,7 +203,7 @@ export function createWatchlistPanel(options: WatchlistPanelOptions) {
       }),
     );
     grip.addEventListener('pointerdown', (e) => startDrag(e, row, index));
-    return { row, last, pct, abs, price: null };
+    return { row, sym, last, pct, abs, price: null };
   };
 
   /**

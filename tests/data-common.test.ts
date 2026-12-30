@@ -4,7 +4,7 @@ import { KeyStore, keyStorageKey } from '../src/data/keys';
 import { applyTick, dayStartInZone, sessionBucketStart, sessionLookback, startPolling } from '../src/data/live';
 import { openManagedSocket } from '../src/data/socket';
 import { SOURCES, getSource, hasKey, sourceMarkets } from '../src/data/sources';
-import { displayName } from '../src/data/search';
+import { displayName, fullName } from '../src/data/search';
 import { MemoryStorage } from '../src/store/layout';
 import { EXCHANGES } from '../packages/mcp/src/tools';
 import type { Candle } from '../src/data/types';
@@ -325,5 +325,12 @@ describe('source registry', () => {
     expect(displayName({ symbol: 'EUR/USD', base: 'EUR', quote: 'USD', pricePrecision: 5, volumePrecision: 0, market: 'forex' })).toBe('EUR/USD');
     expect(displayName({ symbol: 'BTCUSDT', base: 'BTC', quote: 'USDT', pricePrecision: 2, volumePrecision: 4 })).toBe('BTC/USDT');
     expect(displayName({ symbol: 'MY-DATA', base: 'My data', quote: '', pricePrecision: 2, volumePrecision: 0 })).toBe('My data');
+  });
+
+  it('fullName shows code + company name for stocks, pairs unchanged', () => {
+    expect(fullName({ symbol: '1155.KL', base: '1155', quote: 'MYR', pricePrecision: 3, volumePrecision: 0, market: 'stock', name: 'MAYBANK — Malayan Banking' })).toBe('1155 · MAYBANK — Malayan Banking');
+    expect(fullName({ symbol: '5099.KL', base: '5099', quote: 'MYR', pricePrecision: 3, volumePrecision: 0, market: 'stock', name: 'CAPITALA — 5099' })).toBe('5099 · CAPITALA');
+    expect(fullName({ symbol: '0216.KL', base: '0216', quote: 'MYR', pricePrecision: 3, volumePrecision: 0, market: 'stock' })).toBe('0216');
+    expect(fullName({ symbol: 'BTCUSDT', base: 'BTC', quote: 'USDT', pricePrecision: 2, volumePrecision: 4, name: 'Bitcoin' })).toBe('BTC/USDT');
   });
 });
