@@ -227,3 +227,8 @@
   color: var(--muted);
   white-space: nowrap;
 }
+
+.sp-history-info {
+  font-size: 12px;
+  white-space: nowrap;
+}

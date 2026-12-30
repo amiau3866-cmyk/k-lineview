@@ -36,8 +36,8 @@ export interface ScriptPanelOptions {
   onTabChange?: (tab: 'editor' | 'strategy') => void;
   /** Scrolls the chart to a time (clicking a trade in the Strategy tab). */
   onShowTime?: (time: number) => void;
-  /** History range (7D/30D), set from the Strategy section; backtests cover the loaded bars. */
-  history?: { get(): HistoryRangeId; set(id: HistoryRangeId): void };
+  /** History range (7D/30D/All), set from the Strategy section; backtests cover the loaded bars. */
+  history?: { get(): HistoryRangeId; set(id: HistoryRangeId): void; loadedInfo(): string };
 }
 
 export interface ScriptPanel {
@@ -55,6 +55,8 @@ export interface ScriptPanel {
   openTab(tab: 'editor' | 'strategy', scriptId?: string): void;
   /** Writes the draft now instead of a moment after the last edit (before a reload). */
   saveDraft(): void;
+  /** Refresh the loaded bars / date range shown beside the History select. */
+  refreshHistoryInfo(): void;
 }
 
 type PanelTab = 'editor' | 'strategy';
@@ -153,8 +155,14 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
     historySelect.value = opts.history.get();
     historySelect.addEventListener('change', () => opts.history!.set(historySelect.value as HistoryRangeId));
   }
+  const historyInfo = h('span', { class: 'sp-history-info muted', title: 'Bars loaded on the chart and their date range' });
+  const refreshHistoryInfo = () => {
+    historySelect.value = opts.history?.get() ?? historySelect.value;
+    historyInfo.textContent = opts.history?.loadedInfo() ?? '';
+  };
   const strategyTools = h('div', { class: 'sp-tools' }, strategy.tools,
-    opts.history ? h('label', { class: 'sp-history' }, 'History ', historySelect) : null);
+    opts.history ? h('label', { class: 'sp-history' }, 'History ', historySelect) : null,
+    opts.history ? historyInfo : null);
   const editorPane = h('div', { class: 'sp-pane' }, editorHost, message);
   const strategyPane = h('div', { class: 'sp-pane' }, strategy.root);
 
@@ -369,7 +377,7 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
     view,
     run,
     open(scriptId?: string) {
-      if (opts.history) historySelect.value = opts.history.get();
+      refreshHistoryInfo();
       retarget();
       if (scriptId) {
         const info = manager.get(scriptId);
@@ -400,7 +408,7 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
         height = Math.min(360, Math.max(160, window.innerHeight - 260));
         root.style.height = `${height}px`;
       }
-      if (opts.history) historySelect.value = opts.history.get();
+      refreshHistoryInfo();
       retarget();
       root.hidden = false;
       refreshTargets();
@@ -422,6 +430,7 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
     saveDraft: () => {
       if (saveTimer) writeDraft();
     },
+    refreshHistoryInfo,
   };
   refreshTargets();
   setTab(tab);

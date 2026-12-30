@@ -138,6 +138,7 @@ export class App {
   private screenerKind: ScreenerKind = 'crypto';
   private bottom: BottomWindow | null = null;
   private bottomSeq = 0;
+  private loadedInfoText = '';
   private screenerBtn: HTMLButtonElement | null = null;
   private screenerMenu: HTMLElement | null = null;
 
@@ -221,7 +222,9 @@ export class App {
         targetBars: () => barsForHistoryRange(this.layout.historyRange ?? DEFAULT_HISTORY_RANGE, this.layout.timeframe),
         onLoaded: ({ bars, from, to }) => {
           const fmt = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' });
-          this.el.loadedInfo.textContent = bars > 0 && from !== null && to !== null ? `${bars.toLocaleString('en-US')} bars · ${fmt(from)}–${fmt(to)}` : '';
+          this.loadedInfoText = bars > 0 && from !== null && to !== null ? `${bars.toLocaleString('en-US')} bars · ${fmt(from)}–${fmt(to)}` : '';
+          this.el.loadedInfo.textContent = this.loadedInfoText;
+          this.scriptPanel?.refreshHistoryInfo();
         },
         onError: (message) => this.toast(message, 'error'),
         onLoading: (loading) => {
@@ -1286,6 +1289,7 @@ export class App {
         history: {
           get: () => this.layout.historyRange ?? DEFAULT_HISTORY_RANGE,
           set: (id) => this.setHistoryRange(id),
+          loadedInfo: () => this.loadedInfoText,
         },
       });
       this.ensureBottom().body.append(panel.root);

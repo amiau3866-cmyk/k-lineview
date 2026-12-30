@@ -30,10 +30,11 @@ describe('LayoutStore', () => {
     expect(new LayoutStore(storage, 'test').loadLayout()).toEqual(sample);
   });
 
-  it('migrates old history ranges (60d/90d/max) to 30d', () => {
-    for (const old of ['60d', '90d', 'max']) {
+  it('migrates old history ranges (60d/90d to 30d, max to all)', () => {
+    for (const old of ['60d', '90d']) {
       expect(sanitizeLayout({ ...sample, historyRange: old }).historyRange).toBe('30d');
     }
+    expect(sanitizeLayout({ ...sample, historyRange: 'max' }).historyRange).toBe('all');
     expect(sanitizeLayout({ ...sample, historyRange: '7d' }).historyRange).toBe('7d');
   });
 
