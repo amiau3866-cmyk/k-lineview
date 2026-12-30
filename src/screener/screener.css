@@ -42,12 +42,18 @@
   white-space: nowrap;
 }
 
-.scr-tf,
 .scr-status {
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.scr-tf {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
 }
 
 .scr-scan {
@@ -670,7 +676,6 @@
 }
 @media (max-width: 640px) {
   .scr-status { display: none; }
-  .scr-tf { display: none; }
 }
 
 .scr-strategy-select { max-width: 220px; }

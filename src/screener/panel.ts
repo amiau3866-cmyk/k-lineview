@@ -83,6 +83,8 @@ function compactVolume(v: number): string {
 }
 
 export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
+  /** Avg-volume window label: 30 sessions on a 1D chart, 30 bars otherwise. */
+  const avgVolLabel = () => (opts.timeframe() === '1D' ? 'Avg vol, 30D' : 'Avg vol, 30 bars');
   const blank = (): KindState => ({ filters: defaultFilters(), sort: { key: 'symbol', dir: 1 }, presetId: 'all', screenName: 'All', dirty: false, result: null, stale: false, scannedOnce: false, strategyId: '' });
   const states: Record<ScreenerKind, KindState> = {
     stock: blank(),
@@ -113,7 +115,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     switchBtns.pine,
   );
   const strategySelect = h('select', { class: 'scr-select scr-strategy-select', 'aria-label': 'Saved strategy', title: 'Saved strategy (this browser only)' }) as HTMLSelectElement;
-  const tfLabel = h('span', { class: 'scr-tf muted' });
+  const tfLabel = h('span', { class: 'scr-tf' });
   const status = h('span', { class: 'scr-status muted', 'aria-live': 'polite' });
   const scanBtn = h('button', { class: 'btn btn-primary scr-scan', type: 'button' }, 'Scan') as HTMLButtonElement;
   const closeBtn = h('button', { class: 'icon-btn scr-close', title: 'Close screener', 'aria-label': 'Close screener', html: ICONS.close });
@@ -171,7 +173,8 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       switchBtns[k].classList.toggle('active', k === kind);
       switchBtns[k].setAttribute('aria-pressed', String(k === kind));
     }
-    tfLabel.textContent = state().filters.dailyLive ? 'Timeframe: 1D (daily)' : `Timeframe: ${getTimeframe(opts.timeframe())?.label ?? opts.timeframe()} (chart)`;
+    // Bold and always the chart timeframe, every screener (VOL POWER too).
+    tfLabel.textContent = `Timeframe: ${getTimeframe(opts.timeframe())?.label ?? opts.timeframe()} (chart)`;
     watchSelect.value = state().filters.watchlistOnly ? 'watchlist' : 'all';
     strategySelect.hidden = kind !== 'pine';
     if (kind === 'pine') {
@@ -431,7 +434,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     if (f.changeMax !== null) chips.push({ label: `Chg ≤ ${f.changeMax}%`, field: 'change', clear: () => { f.changeMax = null; } });
     if (f.volumeMin !== null) chips.push({ label: `Vol ${gt} ${compactVolume(f.volumeMin)}`, field: 'volume', clear: () => { f.volumeMin = null; } });
     if (f.volRatioMin !== null) chips.push({ label: `Vol × avg ≥ ${f.volRatioMin}`, field: 'volRatio', clear: () => { f.volRatioMin = null; } });
-    if (f.avgVolume30Min !== null) chips.push({ label: `Avg vol, 30D ${gt} ${compactVolume(f.avgVolume30Min)}`, field: 'avgVolume30', clear: () => { f.avgVolume30Min = null; } });
+    if (f.avgVolume30Min !== null) chips.push({ label: `${avgVolLabel()} ${gt} ${compactVolume(f.avgVolume30Min)}`, field: 'avgVolume30', clear: () => { f.avgVolume30Min = null; } });
     if (f.rsiMin !== null || f.rsiMax !== null) chips.push({
       label: `RSI, 14 ${f.rsiMin ?? '−∞'} to ${f.rsiMax ?? '∞'}`, field: 'rsi',
       clear: () => { f.rsiMin = null; f.rsiMax = null; },
@@ -501,7 +504,7 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
           { key: 'volume', label: 'Vol', numeric: true },
           { key: 'volRatio', label: 'Vol × avg', numeric: true },
           ...(kind === 'stock' ? [
-            { key: 'avgVolume30' as const, label: 'Avg vol, 30D', numeric: true },
+            { key: 'avgVolume30' as const, label: avgVolLabel(), numeric: true },
             { key: 'rsi' as const, label: 'RSI, 14', numeric: true },
             { key: 'ema8' as const, label: 'EMA, 8', numeric: true },
             { key: 'ema20' as const, label: 'EMA, 20', numeric: true },
@@ -568,9 +571,11 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     if (result.universeNote) notes.push(h('p', { class: 'scr-note muted' }, result.universeNote));
     if (kind === 'stock') {
       notes.push(h('p', { class: 'scr-note muted' },
-        state().filters.dailyLive
+        state().filters.dailyLive && opts.timeframe() === '1D'
           ? 'Daily (1D) semantics: today\'s delayed Yahoo daily bar vs previous close; Avg vol 30D includes today; RSI(14) Wilder; EMA seeded SMA. Yahoo Bursa delayed, not live.'
-          : 'Stock universe: Bursa roster when All symbols, else your watchlist. Yahoo Bursa data is delayed.'));
+          : state().filters.dailyLive
+            ? `${tf} semantics (chart timeframe): last closed bar vs previous close; Avg vol over 30 bars; RSI(14) Wilder; EMA seeded SMA. Yahoo Bursa delayed, not live.`
+            : 'Stock universe: Bursa roster when All symbols, else your watchlist. Yahoo Bursa data is delayed.'));
     }
     if (kind === 'pine') {
       const title = strategies.find((x) => x.record.id === state().strategyId)?.title ?? 'Strategy';
@@ -684,7 +689,9 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     { id: 'position', label: 'Position', category: 'strategy' },
   ];
   const visibleFields = (): readonly FilterFieldDef[] =>
-    FILTER_FIELDS.filter((x) => (kind === 'pine' || x.category !== 'strategy') && (kind === 'stock' || x.category !== 'technicals'));
+    FILTER_FIELDS
+      .filter((x) => (kind === 'pine' || x.category !== 'strategy') && (kind === 'stock' || x.category !== 'technicals'))
+      .map((x) => (x.id === 'avgVolume30' ? { ...x, label: `Average volume, ${opts.timeframe() === '1D' ? '30D' : '30 bars'}` } : x));
   const FILTER_CATEGORIES = [
     { id: 'security' as const, label: 'Security info', icon: FILTER_ICONS.security },
     { id: 'market' as const, label: 'Market data', icon: FILTER_ICONS.market },
@@ -885,11 +892,11 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
       if (id === 'price') return [numeric('Above or equal', 'priceMin'), numeric('Below or equal', 'priceMax')];
       if (id === 'change') return [numeric('Above or equal (%)', 'changeMin'), numeric('Below or equal (%)', 'changeMax')];
       if (id === 'volume') return [numeric('Above or equal', 'volumeMin')];
-      if (id === 'avgVolume30') return [numeric('Above (30-session average, daily)', 'avgVolume30Min')];
+      if (id === 'avgVolume30') return [numeric(`Above (${opts.timeframe() === '1D' ? '30-session average, daily' : '30-bar average at chart timeframe'})`, 'avgVolume30Min')];
       if (id === 'rsi') return [numeric('From', 'rsiMin'), numeric('To', 'rsiMax')];
       if (id === 'ema') return [
-        checkboxRow('EMA, 20 below EMA, 8 (daily)', f.ema20BelowEma8, (on) => { f.ema20BelowEma8 = on; f.dailyLive = on || f.dailyLive; }),
-        h('p', { class: 'scr-filter-note muted' }, 'Daily closes, EMA seeded with SMA like TradingView.'),
+        checkboxRow('EMA, 20 below EMA, 8', f.ema20BelowEma8, (on) => { f.ema20BelowEma8 = on; }),
+        h('p', { class: 'scr-filter-note muted' }, 'Closes at the chart timeframe, EMA seeded with SMA like TradingView.'),
       ];
       return [numeric('Above or equal (× 20-bar average)', 'volRatioMin')];
     };
@@ -1022,6 +1029,8 @@ export function createScreenerPanel(opts: ScreenerPanelOptions): ScreenerPanel {
     },
     isOpen: () => !root.hidden,
     markStale() {
+      // Chart timeframe changed: an in-flight scan is reading the old one.
+      abandonScan();
       for (const s of Object.values(states)) if (s.result) s.stale = true;
       if (!root.hidden) {
         renderHead();

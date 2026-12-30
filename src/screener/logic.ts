@@ -61,15 +61,15 @@ export interface ScreenerFilters {
   volumeMin: number | null;
   /** Last bar volume divided by the average of the previous 20 bars. */
   volRatioMin: number | null;
-  /** Daily technicals (VOL POWER): average daily volume over the last 30 sessions. */
+  /** Technicals (VOL POWER): average volume over the last 30 bars at the chart timeframe (30 sessions on 1D). */
   avgVolume30Min: number | null;
   rsiMin: number | null;
   rsiMax: number | null;
-  /** EMA(20) below EMA(8) on daily closes. */
+  /** EMA(20) below EMA(8) on closes at the chart timeframe. */
   ema20BelowEma8: boolean;
   /** Strict > for change/volume/avg-volume minimums (TradingView VOL POWER chips). */
   strictMins: boolean;
-  /** Read daily bars including today's delayed bar instead of chart timeframe closed bars. */
+  /** VOL POWER technicals at the chart timeframe; on 1D include today's delayed daily bar, other timeframes read closed bars. */
   dailyLive: boolean;
   /** Pine only: fresh entry signal on the last closed bar. */
   signal: '' | 'all' | 'long' | 'short';
@@ -249,7 +249,7 @@ export interface ScreenerRow extends Candidate {
   change: number;
   volume: number;
   volRatio: number | null;
-  /** Daily technicals, present when enough daily bars were fetched. */
+  /** Technicals at the scan timeframe, present when enough bars were fetched. */
   avgVolume30?: number | null;
   relVolume?: number | null;
   rsi14?: number | null;
@@ -313,9 +313,10 @@ function rsiLast(values: readonly number[], length = 14): number | null {
 }
 
 /**
- * Daily technicals from the bars given (oldest first): 30-session average
- * volume including the last bar, relative volume against it, Wilder RSI(14)
- * and EMA(8)/EMA(20) seeded with an SMA, matching TradingView definitions.
+ * Technicals from the bars given (oldest first) at whatever timeframe they
+ * are: 30-bar average volume including the last bar (30 sessions on 1D),
+ * relative volume against it, Wilder RSI(14) and EMA(8)/EMA(20) seeded
+ * with an SMA, matching TradingView definitions.
  */
 export function dailyTechnicals(candles: readonly Candle[]): Pick<ScreenerRow, 'avgVolume30' | 'relVolume' | 'rsi14' | 'ema8' | 'ema20'> {
   const closes = candles.map((c) => c.close);
@@ -591,7 +592,9 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
   let candidates: Candidate[] = [];
   let watchlistFallback = false;
   let universeNote: string | undefined;
-  const scanTimeframe: TimeframeId = filters.dailyLive ? '1D' : timeframe;
+  // Every screener follows the chart timeframe, VOL POWER included.
+  const scanTimeframe: TimeframeId = timeframe;
+  const daily = scanTimeframe === '1D';
   const scanCap = filters.dailyLive && kind === 'stock' ? 100 : SCAN_LIMIT;
 
   const allCandidates = async (): Promise<Candidate[]> => {
@@ -640,11 +643,21 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
     try {
       const roster = await fetchBursaRoster();
       const source = allowed.find((x) => x.id === 'yahoo-bursa')!;
-      const pre = roster.filter((r) =>
-        (filters.priceMin === null || r.price >= filters.priceMin) &&
-        (filters.changeMin === null || (filters.strictMins ? r.changePct > filters.changeMin : r.changePct >= filters.changeMin)) &&
-        (filters.volumeMin === null || (filters.strictMins ? r.volume > filters.volumeMin : r.volume >= filters.volumeMin)));
-      universeNote = `Bursa roster ${roster.length.toLocaleString('en-US')} counters · ${pre.length} pass price/change/volume prefilter · daily bars verified on Yahoo (delayed)`;
+      // The roster's change/volume are today's daily figures, so they only
+      // prefilter a 1D scan. At other chart timeframes the roster is just
+      // the universe: price prefilter (timeframe-independent), then the
+      // most active counters first so the scan cap covers plausible matches.
+      const pre = daily
+        ? roster.filter((r) =>
+            (filters.priceMin === null || r.price >= filters.priceMin) &&
+            (filters.changeMin === null || (filters.strictMins ? r.changePct > filters.changeMin : r.changePct >= filters.changeMin)) &&
+            (filters.volumeMin === null || (filters.strictMins ? r.volume > filters.volumeMin : r.volume >= filters.volumeMin)))
+        : roster
+            .filter((r) => filters.priceMin === null || r.price >= filters.priceMin)
+            .sort((a, b) => b.volume - a.volume);
+      universeNote = daily
+        ? `Bursa roster ${roster.length.toLocaleString('en-US')} counters · ${pre.length} pass price/change/volume prefilter · daily bars verified on Yahoo (delayed)`
+        : `Bursa roster ${roster.length.toLocaleString('en-US')} counters · most active first · ${getTimeframe(scanTimeframe)?.label ?? scanTimeframe} bars verified on Yahoo (delayed)`;
       candidates = pre
         .map((r) => ({
           source,
@@ -695,11 +708,12 @@ export async function runScan(opts: ScanOptions): Promise<ScanResult> {
           else if (passesMarketFilters(row, filters)) rows.push(row);
         } else {
           const candles = await candidate.source.fetchCandles(candidate.meta.symbol, scanTimeframe, { limit: (filters.dailyLive ? 121 : SCAN_BARS + 1) });
-          // Daily-live (VOL POWER) reads today's delayed daily bar like
-          // TradingView; other scans read closed bars at the chart timeframe.
-          const bars = filters.dailyLive
+          // VOL POWER on a 1D chart reads today's delayed daily bar like
+          // TradingView; every other scan (VOL POWER included) reads closed
+          // bars at the chart timeframe.
+          const bars = filters.dailyLive && daily
             ? [...candles].sort((a, b) => a.time - b.time).slice(-120)
-            : closedBars(candles, scanTimeframe).slice(-SCAN_BARS);
+            : closedBars(candles, scanTimeframe).slice(-(filters.dailyLive ? 120 : SCAN_BARS));
           const row = rowFromCandles(candidate, bars);
           if (!row) errors.push({ label: `${candidate.meta.symbol} · ${candidate.source.name}`, message: 'Not enough closed bars' });
           else if (passesMarketFilters(row, filters)) rows.push(row);

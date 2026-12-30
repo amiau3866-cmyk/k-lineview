@@ -301,6 +301,38 @@ if ta.crossunder(close, basis)
     expect(presetsFor('crypto').some((x) => x.id === 'vol-power')).toBe(false);
   });
 
+  it('VOL POWER follows the chart timeframe instead of forcing 1D', async () => {
+    const storage = new MemoryStorage();
+    storage.setItem('kandle:watchlist', JSON.stringify({
+      version: 1, open: false,
+      items: [{ source: 'yahoo-bursa', symbol: '1155.KL' }],
+    }));
+    const aligned = Math.floor(Date.now() / 300_000) * 300_000;
+    const bars = Array.from({ length: 120 }, (_, i) => candle(aligned - (120 - i) * 300_000, 10 + i / 100, 2_000_000));
+    const { getSource } = await import('../src/data/sources');
+    const yahoo = getSource('yahoo-bursa') as unknown as Record<string, unknown>;
+    const originalFetch = yahoo.fetchCandles;
+    const fetched: string[] = [];
+    yahoo.fetchCandles = async (_symbol: string, tf: string) => { fetched.push(tf); return bars; };
+    const preset = presetsFor('stock').find((x) => x.id === 'vol-power')!;
+    const filters = {
+      ...defaultFilters(), ...preset.apply, watchlistOnly: true,
+      priceMin: null, changeMin: null, volumeMin: null, avgVolume30Min: null,
+      rsiMin: null, rsiMax: null, ema20BelowEma8: false,
+    };
+    try {
+      const intraday = await runScan({ kind: 'stock', filters, sort: preset.sort, timeframe: '5m', storage });
+      expect(fetched).toEqual(['5m']);
+      expect(intraday.timeframe).toBe('5m');
+      expect(intraday.rows).toHaveLength(1);
+      const daily = await runScan({ kind: 'stock', filters, sort: preset.sort, timeframe: '1D', storage });
+      expect(fetched).toEqual(['5m', '1D']);
+      expect(daily.timeframe).toBe('1D');
+    } finally {
+      yahoo.fetchCandles = originalFetch;
+    }
+  });
+
   it('daily technicals: avg volume 30D, RSI and EMA', () => {
     const bars = Array.from({ length: 60 }, (_, i) => candle(i * 86_400_000, 100 + i, 2_000_000));
     const tech = dailyTechnicals(bars);
