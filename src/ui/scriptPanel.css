@@ -219,3 +219,11 @@
     height: 16px;
   }
 }
+
+.sp-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}

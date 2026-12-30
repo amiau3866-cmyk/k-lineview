@@ -15,6 +15,7 @@ import { APP } from '../config';
 import { h, ICONS } from './dom';
 import { editorTheme, scriptLanguageSupport } from './scriptLanguage';
 import { createStrategyView, formatMoney } from './strategyView';
+import { HISTORY_RANGES, type HistoryRangeId } from '../chart/historyRange';
 import './scriptPanel.css';
 
 /** Which chart's scripts the editor works on. The panel asks again whenever `onChange` fires. */
@@ -33,6 +34,8 @@ export interface ScriptPanelOptions {
   onVisibilityChange?: (open: boolean) => void;
   /** Scrolls the chart to a time (clicking a trade in the Strategy tab). */
   onShowTime?: (time: number) => void;
+  /** History range (7D/30D), set from the Strategy section; backtests cover the loaded bars. */
+  history?: { get(): HistoryRangeId; set(id: HistoryRangeId): void };
 }
 
 export interface ScriptPanel {
@@ -140,7 +143,14 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
   const strategyTab = h('button', { class: 'sp-tab', type: 'button', role: 'tab' }, 'Strategy');
   const strategy = createStrategyView({ manager, onShowTime: opts.onShowTime });
   const editorTools = h('div', { class: 'sp-tools' }, targetSelect, examples, newBtn, h('span', { class: 'spacer' }), status, runBtn);
-  const strategyTools = h('div', { class: 'sp-tools' }, strategy.tools);
+  const historySelect = h('select', { class: 'sp-select', 'aria-label': 'History range', title: 'History loaded (backtest covers loaded bars)' },
+    ...HISTORY_RANGES.map((r) => h('option', { value: r.id }, r.label))) as HTMLSelectElement;
+  if (opts.history) {
+    historySelect.value = opts.history.get();
+    historySelect.addEventListener('change', () => opts.history!.set(historySelect.value as HistoryRangeId));
+  }
+  const strategyTools = h('div', { class: 'sp-tools' }, strategy.tools,
+    opts.history ? h('label', { class: 'sp-history' }, 'History ', historySelect) : null);
   const editorPane = h('div', { class: 'sp-pane' }, editorHost, message);
   const strategyPane = h('div', { class: 'sp-pane' }, strategy.root);
 
@@ -354,6 +364,7 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
     view,
     run,
     open(scriptId?: string) {
+      if (opts.history) historySelect.value = opts.history.get();
       retarget();
       if (scriptId) {
         const info = manager.get(scriptId);
@@ -375,6 +386,7 @@ export function createScriptPanel(opts: ScriptPanelOptions): ScriptPanel {
         height = Math.min(360, Math.max(160, window.innerHeight - 260));
         root.style.height = `${height}px`;
       }
+      if (opts.history) historySelect.value = opts.history.get();
       retarget();
       root.hidden = false;
       refreshTargets();

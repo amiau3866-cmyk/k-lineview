@@ -8,7 +8,7 @@ const sample: Layout = {
   source: 'coinbase',
   symbol: 'ETH-USD',
   timeframe: '4h',
-  historyRange: '60d',
+  historyRange: '7d',
   theme: 'light',
   indicators: [
     { name: 'BOLL', params: [20, 2], pane: 'main' },
@@ -28,6 +28,13 @@ describe('LayoutStore', () => {
     new LayoutStore(storage, 'test').saveLayout(sample);
     // A fresh store over the same storage simulates a page reload.
     expect(new LayoutStore(storage, 'test').loadLayout()).toEqual(sample);
+  });
+
+  it('migrates old history ranges (60d/90d/max) to 30d', () => {
+    for (const old of ['60d', '90d', 'max']) {
+      expect(sanitizeLayout({ ...sample, historyRange: old }).historyRange).toBe('30d');
+    }
+    expect(sanitizeLayout({ ...sample, historyRange: '7d' }).historyRange).toBe('7d');
   });
 
   it('never hands out the shared default object', () => {

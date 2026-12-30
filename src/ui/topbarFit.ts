@@ -5,7 +5,10 @@ import { h } from './dom';
  * moves a button into the More menu; 'timeframes' swaps the row of timeframe buttons for a
  * dropdown. Hiding the button labels comes before all of them.
  */
-export const TOPBAR_STEPS = ['install', 'shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist', 'chartType', 'timeframes', 'scripts', 'indicators'] as const;
+export const TOPBAR_STEPS = ['install', 'shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist', 'chartType', 'timeframes', 'screener', 'scripts', 'indicators'] as const;
+
+/** Low-use buttons that always live in the three-dot More menu, however wide the bar is. */
+export const ALWAYS_OVERFLOW: readonly TopbarItemId[] = ['install', 'shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay'];
 export type TopbarStep = (typeof TOPBAR_STEPS)[number];
 export type TopbarItemId = Exclude<TopbarStep, 'timeframes'>;
 
@@ -23,6 +26,9 @@ export interface TopbarSizes {
   timeframes: number;
   /** What the More button adds, its gap included. */
   more: number;
+  /** Items that always live in the More menu, and what they take with labels showing. */
+  always?: TopbarItemId[];
+  alwaysLabelWidth?: number;
 }
 
 export interface TopbarPlan {
@@ -34,11 +40,16 @@ export interface TopbarPlan {
 
 /** Decides what the top bar shows, given its measured sizes. */
 export function planTopbar(sizes: TopbarSizes): TopbarPlan {
-  if (sizes.withLabels <= sizes.available) return { labels: true, overflow: [], compactTimeframes: false };
-  let width = sizes.iconsOnly;
-  const overflow: TopbarItemId[] = [];
+  const always = (sizes.always ?? []).filter((id) => sizes.items[id] !== undefined);
+  if (always.length === 0 && sizes.withLabels <= sizes.available) return { labels: true, overflow: [], compactTimeframes: false };
+  if (always.length > 0 && sizes.withLabels - (sizes.alwaysLabelWidth ?? 0) + sizes.more <= sizes.available) {
+    return { labels: true, overflow: always, compactTimeframes: false };
+  }
+  let width = sizes.iconsOnly - always.reduce((sum, id) => sum + (sizes.items[id] ?? 0), 0) + (always.length > 0 ? sizes.more : 0);
+  const overflow: TopbarItemId[] = [...always];
   let compactTimeframes = false;
   for (const step of TOPBAR_STEPS) {
+    if (step !== 'timeframes' && always.includes(step)) continue;
     if (width <= sizes.available) break;
     if (step === 'timeframes') {
       compactTimeframes = true;
@@ -52,9 +63,9 @@ export function planTopbar(sizes: TopbarSizes): TopbarPlan {
     width -= item;
   }
   // The dropdown can free more room than was missing: bring back the most needed items while they fit.
-  while (overflow.length > 0) {
+  while (overflow.length > always.length) {
     const last = overflow[overflow.length - 1];
-    const back = sizes.items[last]! - (overflow.length === 1 ? sizes.more : 0);
+    const back = sizes.items[last]! - (overflow.length === always.length + 1 && always.length === 0 ? sizes.more : 0);
     if (width + back > sizes.available) break;
     width += back;
     overflow.pop();
@@ -142,6 +153,10 @@ export function createTopbarFit(options: TopbarFitOptions): TopbarFit {
     bar.classList.remove('tb-icons', 'tb-tf-compact');
     for (const item of items) item.el.classList.remove('tb-in-menu');
     const withLabels = contentWidth();
+    const always = ALWAYS_OVERFLOW.filter((id) => items.some((item) => item.id === id && !item.el.hidden));
+    for (const item of items) if (always.includes(item.id)) item.el.classList.add('tb-in-menu');
+    const alwaysLabelWidth = withLabels - contentWidth();
+    for (const item of items) item.el.classList.remove('tb-in-menu');
     bar.classList.add('tb-icons');
     const iconsOnly = contentWidth();
     const widths: TopbarSizes['items'] = {};
@@ -154,7 +169,7 @@ export function createTopbarFit(options: TopbarFitOptions): TopbarFit {
     const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
     // The More button is hidden while measuring; its width comes from the stylesheet.
     const moreWidth = (parseFloat(getComputedStyle(more).width) || 32) + gap;
-    return { available: bar.clientWidth, withLabels, iconsOnly, items: widths, timeframes: row - dropdown, more: moreWidth };
+    return { available: bar.clientWidth, withLabels, iconsOnly, items: widths, timeframes: row - dropdown, more: moreWidth, always, alwaysLabelWidth };
   };
 
   const apply = (plan: TopbarPlan) => {

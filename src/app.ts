@@ -2,7 +2,9 @@ import { normaliseChartTabOrder } from './chart/tabOrder';
 import { init, type Chart, type DeepPartial, type Overlay, type OverlayEvent, type Styles } from 'klinecharts';
 import { APP } from './config';
 import { createDataLoader } from './chart/loader';
-import { HISTORY_RANGES, barsForHistoryRange, DEFAULT_HISTORY_RANGE, type HistoryRangeId } from './chart/historyRange';
+import { barsForHistoryRange, DEFAULT_HISTORY_RANGE, type HistoryRangeId } from './chart/historyRange';
+import { createScreenerPanel, type ScreenerPanel } from './screener/panel';
+import type { ScreenerKind } from './screener/logic';
 import { getIndicatorDef, registerCustomIndicators } from './chart/indicators';
 import { DRAWING_TOOLS, registerCustomOverlays } from './chart/overlays';
 import { CHART_TYPE_LABELS, nextChartType, parseChartStyleChange, type ChartStyle } from './chart/chartStyle';
@@ -105,7 +107,6 @@ export class App {
     timeframes: h('div', { class: 'seg timeframes', role: 'group', 'aria-label': 'Timeframe' }),
     // Replaces the row of timeframe buttons when the top bar is short of room.
     timeframeSelect: h('select', { class: 'tf-select', title: 'Timeframe (Alt+1 to Alt+8)', 'aria-label': 'Timeframe' }),
-    historySelect: h('select', { class: 'history-select', title: 'History loaded (backtest covers loaded bars)', 'aria-label': 'History range' }),
     loadedInfo: h('span', { class: 'loaded-info muted', title: 'Bars loaded on the chart' }),
     price: h('span', { class: 'price' }),
     status: h('span', { class: 'status', title: 'Live data connection' }),
@@ -125,6 +126,9 @@ export class App {
   private readonly compareSearch;
   private readonly comparePanel: ComparePanel;
   private topbar!: TopbarFit;
+  private screener: ScreenerPanel | null = null;
+  private screenerBtn: HTMLButtonElement | null = null;
+  private screenerMenu: HTMLElement | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -264,13 +268,25 @@ export class App {
       // Back to the current one if the symbol does not have it.
       select.value = this.layout.timeframe;
     });
-    const historySelect = this.el.historySelect;
-    historySelect.append(...HISTORY_RANGES.map((r) => h('option', { value: r.id }, r.label)));
-    historySelect.value = this.layout.historyRange ?? DEFAULT_HISTORY_RANGE;
-    historySelect.addEventListener('change', () => this.setHistoryRange(historySelect.value as HistoryRangeId));
     this.el.symbolBtn.addEventListener('click', () => this.symbolSearch.open());
     this.el.themeBtn.addEventListener('click', () => this.toggleTheme());
 
+    const screenerBtn = h(
+      'button',
+      { class: 'tb-btn', title: 'Screener: Stock, Crypto or Pine', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+      h('span', { html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"/></svg>' }),
+      h('span', { class: 'tb-label' }, 'Screener'),
+      h('span', { 'aria-hidden': 'true' }, '▾'),
+    );
+    const screenerMenu = h('div', { class: 'scr-menu', role: 'menu', 'aria-label': 'Screener', hidden: true },
+      h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', onclick: () => this.openScreener('stock') }, 'Stock Screener'),
+      h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', onclick: () => this.openScreener('crypto') }, 'Crypto Screener'),
+      h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', disabled: true, title: 'Pine Screener is not built yet' }, 'Pine Screener'),
+    );
+    document.body.append(screenerMenu);
+    this.screenerBtn = screenerBtn;
+    this.screenerMenu = screenerMenu;
+    screenerBtn.addEventListener('click', () => this.toggleScreenerMenu(screenerBtn));
     const indicatorsBtn = h(
       'button',
       { class: 'tb-btn', title: 'Indicators (/)', onclick: () => this.indicatorPanel.open() },
@@ -292,8 +308,8 @@ export class App {
       this.el.symbolBtn,
       this.el.timeframes,
       this.el.timeframeSelect,
-      this.el.historySelect,
       this.styleControl.el,
+      screenerBtn,
       indicatorsBtn,
       this.comparePanel.button,
       h('div', { class: 'spacer' }),
@@ -309,6 +325,7 @@ export class App {
     topbar.append(this.topbar.more);
     this.topbar.add(
       { id: 'chartType', el: this.styleControl.button, run: (anchor) => this.styleControl.open(anchor) },
+      { id: 'screener', el: screenerBtn, run: (anchor) => this.toggleScreenerMenu(anchor) },
       { id: 'indicators', el: indicatorsBtn },
       { id: 'compare', el: this.comparePanel.button },
       { id: 'image', el: imageBtn },
@@ -377,7 +394,6 @@ export class App {
     });
     for (const option of this.el.timeframeSelect.options) option.disabled = !allowed.includes(option.value as TimeframeId);
     this.el.timeframeSelect.value = this.layout.timeframe;
-    this.el.historySelect.value = this.layout.historyRange ?? DEFAULT_HISTORY_RANGE;
     // The symbol button may be squeezed, so a longer name does not always resize it.
     this.topbar.schedule();
     document.title = `${this.layout.symbol} ${getTimeframe(this.layout.timeframe)?.label ?? ''} chart - ${APP.name}, free TradingView alternative`;
@@ -447,6 +463,47 @@ export class App {
     this.updateHeader();
   }
 
+  private toggleScreenerMenu(anchor: HTMLElement): void {
+    const menu = this.screenerMenu;
+    if (!menu) return;
+    if (!menu.hidden) {
+      menu.hidden = true;
+      this.screenerBtn?.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    menu.hidden = false;
+    this.screenerBtn?.setAttribute('aria-expanded', 'true');
+    const r = anchor.getBoundingClientRect();
+    menu.style.top = `${r.bottom + 6}px`;
+    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+    const onDown = (e: PointerEvent) => {
+      if (!menu.contains(e.target as Node) && !anchor.contains(e.target as Node)) {
+        menu.hidden = true;
+        this.screenerBtn?.setAttribute('aria-expanded', 'false');
+        document.removeEventListener('pointerdown', onDown, true);
+      }
+    };
+    document.addEventListener('pointerdown', onDown, true);
+  }
+
+  /** Opens the bottom screener panel (Stock or Crypto); first open scans once. */
+  openScreener(kind: ScreenerKind): void {
+    if (this.screenerMenu) this.screenerMenu.hidden = true;
+    this.screenerBtn?.setAttribute('aria-expanded', 'false');
+    if (!this.screener) {
+      this.screener = createScreenerPanel({
+        storage: this.storage,
+        timeframe: () => this.layout.timeframe,
+        activeSource: () => this.layout.source,
+        onPick: (sourceId, meta) => this.setSymbol(sourceId, meta),
+        toast: (m, k) => this.toast(m, k),
+        onVisibilityChange: (open) => this.screenerBtn?.classList.toggle('active', open),
+      });
+      this.root.querySelector('.workspace')?.after(this.screener.root);
+    }
+    this.screener.open(kind);
+  }
+
   setTimeframe(id: TimeframeId): void {
     if (id === this.layout.timeframe) return;
     const tf = getTimeframe(id);
@@ -458,6 +515,7 @@ export class App {
     this.cancelTool();
     this.layout = { ...this.layout, timeframe: id };
     this.persistLayout();
+    this.screener?.markStale();
     this.vpan?.reset();
     this.chart.setPeriod(tf.period);
     this.updateHeader();
@@ -467,7 +525,6 @@ export class App {
     if (id === (this.layout.historyRange ?? DEFAULT_HISTORY_RANGE)) return;
     this.layout = { ...this.layout, historyRange: id };
     this.persistLayout();
-    this.el.historySelect.value = id;
     // Reload the same symbol so the loader pages back to the new range.
     this.chart.setSymbol(this.symbolInfo());
   }
@@ -1072,6 +1129,10 @@ export class App {
         toast: (m, k) => this.toast(m, k),
         onVisibilityChange: (open) => this.scriptsBtn.classList.toggle('active', open),
         onShowTime: (time) => (focusedChart()?.chart() ?? this.chart).scrollToTimestamp(time, 200),
+        history: {
+          get: () => this.layout.historyRange ?? DEFAULT_HISTORY_RANGE,
+          set: (id) => this.setHistoryRange(id),
+        },
       });
       this.root.querySelector('.workspace')?.after(panel.root);
       this.scriptPanel = panel;

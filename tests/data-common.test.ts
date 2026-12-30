@@ -310,7 +310,7 @@ describe('openManagedSocket network events', () => {
 
 describe('source registry', () => {
   it('lists the keyless exchanges and the keyed providers with sign-up links', () => {
-    expect(SOURCES.map((s) => s.id)).toEqual(['binance', 'coinbase', 'bybit', 'okx', 'kraken', 'blofin', 'mexc', 'ccxt', 'hyperliquid', 'twelvedata', 'alpaca', 'polygon', 'csv']);
+    expect(SOURCES.map((s) => s.id)).toEqual(['binance', 'coinbase', 'bybit', 'okx', 'kraken', 'blofin', 'mexc', 'ccxt', 'hyperliquid', 'yahoo-bursa', 'twelvedata', 'alpaca', 'polygon', 'csv']);
     for (const s of SOURCES.filter((x) => x.auth)) expect(s.auth!.signupUrl).toMatch(/^https:\/\//);
     expect(sourceMarkets(getSource('binance'))).toEqual(['crypto']);
     expect(sourceMarkets(getSource('twelvedata'))).toContain('forex');

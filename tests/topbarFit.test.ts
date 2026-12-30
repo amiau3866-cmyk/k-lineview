@@ -16,17 +16,18 @@ const items = (width: number, overrides: Partial<Record<TopbarItemId, number>> =
   share: width,
   shortcuts: width,
   theme: width,
+  screener: width,
   ...overrides,
 });
 
 // Measured in Chrome with BTC/USDT on Binance. Phones and touch screens use 40px buttons.
-const PHONE = { withLabels: 1442, iconsOnly: 1086, items: items(44, { agent: 59 }), timeframes: 189, more: 44 };
-const TABLET = { withLabels: 1689, iconsOnly: 1180, items: items(46, { chartType: 40, agent: 61, image: 38, share: 38, shortcuts: 38, theme: 38 }), timeframes: 189, more: 38 };
-const DESKTOP = { withLabels: 1841, iconsOnly: 1332, items: items(48, { chartType: 42, agent: 63, image: 40, share: 40, shortcuts: 40, theme: 40 }), timeframes: 217, more: 40 };
+const PHONE = { withLabels: 1552, iconsOnly: 1130, items: items(44, { agent: 59 }), timeframes: 189, more: 44 };
+const TABLET = { withLabels: 1804, iconsOnly: 1226, items: items(46, { chartType: 40, agent: 61, image: 38, share: 38, shortcuts: 38, theme: 38 }), timeframes: 189, more: 38 };
+const DESKTOP = { withLabels: 1961, iconsOnly: 1380, items: items(48, { chartType: 42, agent: 63, image: 40, share: 40, shortcuts: 40, theme: 40 }), timeframes: 217, more: 40 };
 
 describe('planTopbar', () => {
   it('keeps everything with labels on a wide screen', () => {
-    expect(planTopbar({ ...DESKTOP, available: 1920 })).toEqual({ labels: true, overflow: [], compactTimeframes: false });
+    expect(planTopbar({ ...DESKTOP, available: 2040 })).toEqual({ labels: true, overflow: [], compactTimeframes: false });
   });
 
   it('drops the labels first', () => {
@@ -36,7 +37,7 @@ describe('planTopbar', () => {
   it('moves the least needed buttons into the menu at 1024px', () => {
     expect(planTopbar({ ...DESKTOP, available: 1024 })).toEqual({
       labels: false,
-      overflow: ['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay'],
+      overflow: ['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare'],
       compactTimeframes: false,
     });
   });
@@ -44,7 +45,7 @@ describe('planTopbar', () => {
   it('keeps the row of timeframes on a 768px tablet', () => {
     const plan = planTopbar({ ...TABLET, available: 768 });
     expect(plan.compactTimeframes).toBe(false);
-    expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist']);
+    expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay', 'compare', 'alerts', 'watchlist', 'chartType']);
     expect(plan.overflow).not.toContain('scripts');
   });
 
@@ -84,6 +85,30 @@ describe('planTopbar', () => {
   it('moves everything when even that is not enough', () => {
     const plan = planTopbar({ available: 200, withLabels: 1200, iconsOnly: 1000, items: items(40), timeframes: 200, more: 40 });
     expect(plan.compactTimeframes).toBe(true);
-    expect(plan.overflow).toHaveLength(14);
+    expect(plan.overflow).toHaveLength(15);
+  });
+});
+
+describe('planTopbar always-overflow', () => {
+  it('keeps low-use buttons in the More menu even on a wide screen', () => {
+    const plan = planTopbar({
+      available: 2040, withLabels: 1961, iconsOnly: 1380,
+      items: items(48), timeframes: 217, more: 40,
+      always: ['install', 'shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay'].filter((id) => id !== 'install') as TopbarItemId[],
+      alwaysLabelWidth: 600,
+    });
+    expect(plan.labels).toBe(true);
+    expect(plan.overflow).toEqual(['shortcuts', 'image', 'share', 'theme', 'data', 'agent', 'layout', 'replay']);
+    expect(plan.overflow).not.toContain('screener');
+  });
+
+  it('never brings always-overflow buttons back when room frees up', () => {
+    const plan = planTopbar({
+      available: 500, withLabels: 1200, iconsOnly: 1080,
+      items: items(40), timeframes: 200, more: 40,
+      always: ['theme', 'data'], alwaysLabelWidth: 120,
+    });
+    expect(plan.overflow).toContain('theme');
+    expect(plan.overflow).toContain('data');
   });
 });
