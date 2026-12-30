@@ -267,6 +267,7 @@ button:disabled {
 
 .popover.tb-menu {
   position: fixed;
+  z-index: 60;
   min-width: 210px;
   padding: 6px;
   gap: 2px;
@@ -287,8 +288,13 @@ button:disabled {
   white-space: nowrap;
 }
 
-.tb-menu-item:hover {
+.tb-menu-item:hover:not(:disabled) {
   background: var(--hover);
+}
+
+.tb-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .tb-menu-item.active {

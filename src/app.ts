@@ -293,7 +293,9 @@ export class App {
       h('span', { class: 'tb-label' }, 'Screener'),
       h('span', { 'aria-hidden': 'true' }, '▾'),
     );
-    const screenerMenu = h('div', { class: 'scr-menu', role: 'menu', 'aria-label': 'Screener', hidden: true },
+    // Main-bundle popover classes: the panel (and its CSS) lazy-loads only
+    // after a menu item is picked, so the menu itself must not depend on it.
+    const screenerMenu = h('div', { class: 'popover tb-menu scr-menu', role: 'menu', 'aria-label': 'Screener', hidden: true },
       h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', onclick: () => this.openScreener('stock') }, 'Stock Screener'),
       h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', onclick: () => this.openScreener('crypto') }, 'Crypto Screener'),
       h('button', { class: 'tb-menu-item', type: 'button', role: 'menuitem', disabled: true, title: 'Pine Screener is not built yet' }, 'Pine Screener'),

@@ -183,3 +183,15 @@ describe('runScan watchlist fallback', () => {
     }
   });
 });
+
+describe('top Screener menu', () => {
+  it('uses main-bundle popover classes, not the lazy panel CSS', async () => {
+    const { readFileSync } = await import('node:fs');
+    const app = readFileSync(new URL('../src/app.ts', import.meta.url), 'utf8');
+    const panelCss = readFileSync(new URL('../src/screener/screener.css', import.meta.url), 'utf8');
+    // The panel chunk loads only after a menu pick; if the menu relied on
+    // its CSS the first click would show an unpositioned menu at page end.
+    expect(app).toContain("class: 'popover tb-menu scr-menu'");
+    expect(panelCss).not.toContain('.scr-menu');
+  });
+});
